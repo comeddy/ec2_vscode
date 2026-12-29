@@ -152,18 +152,19 @@ choose_max_tokens() {
 choose_anthropic_model() {
     echo "" >&2
     echo "  기본 모델 선택:" >&2
-    echo "    1) Opus 4.8   (claude-opus-4-8) (기본값)" >&2
-    echo "    2) Opus 4.7   (claude-opus-4-7)" >&2
-    echo "    3) Opus 4.6   (claude-opus-4-6)" >&2
-    echo "    4) Sonnet 4.6 (claude-sonnet-4-6)" >&2
+    echo "    1) Opus 5.6   (claude-opus-5-6) (기본값)" >&2
+    echo "    2) Opus 5.5   (claude-opus-5-5)" >&2
+    echo "    3) Sonnet 5.6 (claude-sonnet-5-6)" >&2
+    echo "    4) Haiku 5.5  (claude-haiku-5-5)" >&2
+    echo "    ※ 조직이 데이터 보존 안 함(ZDR)을 쓰면 Opus 5.6 대신 다른 모델을 고르세요." >&2
     read -p "  선택 [1]: " MODEL_CHOICE
     MODEL_CHOICE="${MODEL_CHOICE:-1}"
 
     case "$MODEL_CHOICE" in
-        2) echo "claude-opus-4-7" ;;
-        3) echo "claude-opus-4-6" ;;
-        4) echo "claude-sonnet-4-6" ;;
-        *) echo "claude-opus-4-8" ;;
+        2) echo "claude-opus-5-5" ;;
+        3) echo "claude-sonnet-5-6" ;;
+        4) echo "claude-haiku-5-5" ;;
+        *) echo "claude-opus-5-6" ;;
     esac
 }
 
@@ -315,18 +316,22 @@ setup_bedrock() {
     # 모델 선택
     echo ""
     echo "  기본 모델 선택:"
-    echo "    1) Opus 4.8   (global.anthropic.claude-opus-4-8) (기본값)"
-    echo "    2) Opus 4.7   (global.anthropic.claude-opus-4-7)"
-    echo "    3) Opus 4.6   (global.anthropic.claude-opus-4-6-v1)"
-    echo "    4) Sonnet 4.6 (global.anthropic.claude-sonnet-4-6)"
+    echo "    1) Opus 5.5   (global.anthropic.claude-opus-5-5) (기본값)"
+    echo "    2) Opus 5.6   (global.anthropic.claude-opus-5-6)"
+    echo "    3) Sonnet 5.6 (global.anthropic.claude-sonnet-5-6)"
+    echo "    4) Haiku 5.5  (global.anthropic.claude-haiku-5-5)"
+    echo "    ※ Opus 5.6은 리전의 Bedrock 데이터 보존 설정이 맞아야 합니다. 400 오류가 나면 다른 모델을 고르세요."
     read -p "  선택 [1]: " BRK_MODEL_CHOICE
     BRK_MODEL_CHOICE="${BRK_MODEL_CHOICE:-1}"
 
+    # /model opus로 고를 때 쓰는 모델
+    local opus_model="global.anthropic.claude-opus-5-5"
+
     case "$BRK_MODEL_CHOICE" in
-        2) BRK_MODEL="global.anthropic.claude-opus-4-7" ;;
-        3) BRK_MODEL="global.anthropic.claude-opus-4-6-v1" ;;
-        4) BRK_MODEL="global.anthropic.claude-sonnet-4-6" ;;
-        *) BRK_MODEL="global.anthropic.claude-opus-4-8" ;;
+        2) BRK_MODEL="global.anthropic.claude-opus-5-6"; opus_model="$BRK_MODEL" ;;
+        3) BRK_MODEL="global.anthropic.claude-sonnet-5-6" ;;
+        4) BRK_MODEL="global.anthropic.claude-haiku-5-5" ;;
+        *) BRK_MODEL="global.anthropic.claude-opus-5-5" ;;
     esac
 
     local max_tokens
@@ -340,10 +345,10 @@ setup_bedrock() {
 export AWS_BEARER_TOKEN_BEDROCK='${BRK_BEARER}'
 export CLAUDE_CODE_USE_BEDROCK=1
 export ANTHROPIC_MODEL='${BRK_MODEL}'
-export ANTHROPIC_DEFAULT_OPUS_MODEL='global.anthropic.claude-opus-4-8'
-export ANTHROPIC_DEFAULT_SONNET_MODEL='global.anthropic.claude-sonnet-4-6'
-export ANTHROPIC_DEFAULT_HAIKU_MODEL='global.anthropic.claude-haiku-4-5-20251001-v1:0'
-export ANTHROPIC_SMALL_FAST_MODEL='us.anthropic.claude-haiku-4-5-20251001-v1:0'
+export ANTHROPIC_DEFAULT_OPUS_MODEL='${opus_model}'
+export ANTHROPIC_DEFAULT_SONNET_MODEL='global.anthropic.claude-sonnet-5-6'
+export ANTHROPIC_DEFAULT_HAIKU_MODEL='global.anthropic.claude-haiku-5-5'
+export ANTHROPIC_SMALL_FAST_MODEL='global.anthropic.claude-haiku-5-5'
 export CLAUDE_CODE_MAX_OUTPUT_TOKENS=${max_tokens}
 export ENABLE_PROMPT_CACHING_1H=1
 

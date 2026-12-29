@@ -69,15 +69,17 @@ fi
 # 모델 선택
 echo
 echo "사용할 모델을 선택하세요:"
-echo "  1) gemini-2.5-pro   (최고 성능)"
-echo "  2) gemini-2.5-flash (빠르고 경제적)"
-echo "  3) 직접 입력"
+echo "  1) gemini-2.5-pro          (기본값, Gemini CLI 기본 모델)"
+echo "  2) gemini-3.1-pro-preview  (최신 Pro, 프리뷰)"
+echo "  3) gemini-3.8-flash        (최신 Flash, 빠르고 경제적)"
+echo "  4) 직접 입력"
 echo
-read -p "선택 (1-3, 기본값: 1): " MODEL_CHOICE
+read -p "선택 (1-4, 기본값: 1): " MODEL_CHOICE
 
 case "$MODEL_CHOICE" in
-    2) SELECTED_MODEL="gemini-2.5-flash" ;;
-    3)
+    2) SELECTED_MODEL="gemini-3.1-pro-preview" ;;
+    3) SELECTED_MODEL="gemini-3.8-flash" ;;
+    4)
         read -p "모델 ID를 입력하세요: " SELECTED_MODEL
         if [ -z "$SELECTED_MODEL" ]; then
             echo "오류: 모델 ID가 비어있습니다."

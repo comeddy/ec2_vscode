@@ -47,7 +47,7 @@ source ~/.bashrc
 - API Provider 선택 (Google AI Studio / Vertex AI)
 - `GEMINI_API_KEY` - API 키 (Google AI Studio 선택 시)
 - `GOOGLE_CLOUD_PROJECT` + `GOOGLE_CLOUD_LOCATION` (Vertex AI 선택 시)
-- 모델 선택 (gemini-2.5-pro / gemini-2.5-flash / 직접 입력)
+- 모델 선택 (gemini-2.5-pro / gemini-3.1-pro-preview / gemini-3.8-flash / 직접 입력)
 
 **설정되는 환경변수:**
 

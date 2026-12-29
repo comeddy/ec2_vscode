@@ -77,10 +77,11 @@ bash kiro-cli-setup/02-setup-model.sh
 | 분류 | 모델 예시 |
 |------|-----------|
 | Auto | `auto` (작업별 최적 모델 자동 선택) |
-| Claude Opus | `claude-opus-4.6`, `claude-opus-4.6-1m`, `claude-opus-4.5` |
-| Claude Sonnet | `claude-sonnet-4.6`, `claude-sonnet-4.6-1m`, `claude-sonnet-4.5`, `claude-sonnet-4` |
+| Claude Opus | `claude-opus-5`, `claude-opus-4.8`, `claude-opus-4.7`, `claude-opus-4.6` |
+| Claude Sonnet | `claude-sonnet-5`, `claude-sonnet-4.6` |
 | Claude Haiku | `claude-haiku-4.5` |
-| Third-Party | `deepseek-3.2`, `kimi-k2.5`, `minimax-m2.5`, `glm-5`, `qwen3-coder-next` 등 |
+| OpenAI | `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna` |
+| 기타 | `deepseek-3.2`, `minimax-m2.5`, `minimax-m2.1`, `qwen3-coder-next` |
 
 **모델 변경 (대화 중):**
 ```bash

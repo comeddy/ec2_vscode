@@ -73,30 +73,32 @@ fi
 # 모델 선택
 echo
 echo "사용할 모델을 선택하세요:"
-echo "  1) gpt-5.3-codex      (기본값) Latest frontier agentic coding model"
-echo "  2) gpt-5.4                     Latest frontier agentic coding model"
-echo "  3) gpt-5.2-codex               Frontier agentic coding model"
-echo "  4) gpt-5.1-codex-max           Codex-optimized flagship for deep and fast reasoning"
-echo "  5) gpt-5.2                     Latest frontier model with improvements across knowledge, reasoning and coding"
-echo "  6) gpt-5.1-codex-mini          Optimized for codex. Cheaper, faster, but less capable"
-echo "  7) 직접 입력"
+echo "  1) gpt-6.3-astra  (기본값) 가장 성능이 높은 모델"
+echo "  2) gpt-6.2-sol             빠른 코딩 및 일상 작업용"
+echo "  3) gpt-6.1-terra           효율적, 화면 이해와 컴퓨터 사용에 강함"
+echo "  4) gpt-6-luna              빠르고 저렴, 쉬운 작업용"
+echo "  5) 직접 입력"
 echo
-read -p "선택 (1-7, 기본값: 1): " MODEL_CHOICE
+read -p "선택 (1-5, 기본값: 1): " MODEL_CHOICE
+
+# Bedrock의 모델 ID에는 openai. 접두사가 붙습니다
+MODEL_PREFIX=""
+if [ "$PROVIDER" = "bedrock" ]; then
+    MODEL_PREFIX="openai."
+fi
 
 case "$MODEL_CHOICE" in
-    2) SELECTED_MODEL="gpt-5.4" ;;
-    3) SELECTED_MODEL="gpt-5.2-codex" ;;
-    4) SELECTED_MODEL="gpt-5.1-codex-max" ;;
-    5) SELECTED_MODEL="gpt-5.2" ;;
-    6) SELECTED_MODEL="gpt-5.1-codex-mini" ;;
-    7)
+    2) SELECTED_MODEL="${MODEL_PREFIX}gpt-6.2-sol" ;;
+    3) SELECTED_MODEL="${MODEL_PREFIX}gpt-6.1-terra" ;;
+    4) SELECTED_MODEL="${MODEL_PREFIX}gpt-6-luna" ;;
+    5)
         read -p "모델 ID를 입력하세요: " SELECTED_MODEL
         if [ -z "$SELECTED_MODEL" ]; then
             echo "오류: 모델 ID가 비어있습니다."
             exit 1
         fi
         ;;
-    *) SELECTED_MODEL="gpt-5.3-codex" ;;
+    *) SELECTED_MODEL="${MODEL_PREFIX}gpt-6.3-astra" ;;
 esac
 echo "선택된 모델: $SELECTED_MODEL"
 

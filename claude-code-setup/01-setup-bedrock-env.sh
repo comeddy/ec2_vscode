@@ -35,29 +35,34 @@ fi
 # ANTHROPIC_MODEL 선택
 echo
 echo "사용할 모델을 선택하세요:"
-echo "  1) Opus 4.8    (global.anthropic.claude-opus-4-8)"
-echo "  2) Opus 4.7    (global.anthropic.claude-opus-4-7)"
-echo "  3) Opus 4.6    (global.anthropic.claude-opus-4-6-v1)"
-echo "  4) Sonnet 4.6  (global.anthropic.claude-sonnet-4-6)"
+echo "  1) Opus 5.5    (global.anthropic.claude-opus-5-5)"
+echo "  2) Opus 5.6    (global.anthropic.claude-opus-5-6)"
+echo "  3) Sonnet 5.6  (global.anthropic.claude-sonnet-5-6)"
+echo "  4) Haiku 5.5   (global.anthropic.claude-haiku-5-5)"
+echo "  ※ Opus 5.6은 리전의 Bedrock 데이터 보존 설정이 맞아야 합니다. 400 오류가 나면 다른 모델을 고르세요."
 echo
 read -p "선택 (1, 2, 3 또는 4, 기본값: 1): " MODEL_CHOICE
 
+# /model opus로 고를 때 쓰는 모델
+OPUS_MODEL="global.anthropic.claude-opus-5-5"
+
 case "$MODEL_CHOICE" in
     2)
-        SELECTED_MODEL="global.anthropic.claude-opus-4-7"
-        echo "선택된 모델: Opus 4.7"
+        SELECTED_MODEL="global.anthropic.claude-opus-5-6"
+        OPUS_MODEL="$SELECTED_MODEL"
+        echo "선택된 모델: Opus 5.6"
         ;;
     3)
-        SELECTED_MODEL="global.anthropic.claude-opus-4-6-v1"
-        echo "선택된 모델: Opus 4.6"
+        SELECTED_MODEL="global.anthropic.claude-sonnet-5-6"
+        echo "선택된 모델: Sonnet 5.6"
         ;;
     4)
-        SELECTED_MODEL="global.anthropic.claude-sonnet-4-6"
-        echo "선택된 모델: Sonnet 4.6"
+        SELECTED_MODEL="global.anthropic.claude-haiku-5-5"
+        echo "선택된 모델: Haiku 5.5"
         ;;
     *)
-        SELECTED_MODEL="global.anthropic.claude-opus-4-8"
-        echo "선택된 모델: Opus 4.8"
+        SELECTED_MODEL="global.anthropic.claude-opus-5-5"
+        echo "선택된 모델: Opus 5.5"
         ;;
 esac
 
@@ -110,10 +115,10 @@ cat >> "$SHELL_RC" << EOF
 export AWS_BEARER_TOKEN_BEDROCK='${AWS_TOKEN}'
 export CLAUDE_CODE_USE_BEDROCK=1
 export ANTHROPIC_MODEL='${SELECTED_MODEL}'
-export ANTHROPIC_DEFAULT_OPUS_MODEL='global.anthropic.claude-opus-4-8'
-export ANTHROPIC_DEFAULT_SONNET_MODEL='global.anthropic.claude-sonnet-4-6'
-export ANTHROPIC_DEFAULT_HAIKU_MODEL='global.anthropic.claude-haiku-4-5-20251001-v1:0'
-export ANTHROPIC_SMALL_FAST_MODEL='us.anthropic.claude-haiku-4-5-20251001-v1:0'
+export ANTHROPIC_DEFAULT_OPUS_MODEL='${OPUS_MODEL}'
+export ANTHROPIC_DEFAULT_SONNET_MODEL='global.anthropic.claude-sonnet-5-6'
+export ANTHROPIC_DEFAULT_HAIKU_MODEL='global.anthropic.claude-haiku-5-5'
+export ANTHROPIC_SMALL_FAST_MODEL='global.anthropic.claude-haiku-5-5'
 export CLAUDE_CODE_MAX_OUTPUT_TOKENS=${SELECTED_TOKENS}
 export ENABLE_PROMPT_CACHING_1H=1
 

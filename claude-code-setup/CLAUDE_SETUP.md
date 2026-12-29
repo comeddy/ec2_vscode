@@ -81,7 +81,8 @@ bash 01-setup-bedrock-env.sh
 
 **대화형 입력 항목:**
 - Amazon Bedrock API 키 (`AWS_BEARER_TOKEN_BEDROCK`, 입력 내용 숨김) - AWS 콘솔의 Amazon Bedrock → API keys에서 발급합니다. `ANTHROPIC_API_KEY`는 필요하지 않습니다.
-- 모델 선택 (Opus 4.8 / Opus 4.7 / Opus 4.6 / Sonnet 4.6)
+- 모델 선택 (Opus 5.5 / Opus 5.6 / Sonnet 5.6 / Haiku 5.5, 기본값 Opus 5.5)
+  - Opus 5.6은 리전마다 Bedrock [데이터 보존 설정](https://docs.aws.amazon.com/bedrock/latest/userguide/data-retention.html)이 맞아야 합니다. `data retention mode 'default' is not available` 오류가 나면 설정을 바꾸거나 다른 모델을 고르세요.
 - Max Output Tokens 선택 (4096 / 16384 / 32768)
 
 **설정되는 환경변수:**
@@ -89,10 +90,10 @@ bash 01-setup-bedrock-env.sh
 AWS_BEARER_TOKEN_BEDROCK
 CLAUDE_CODE_USE_BEDROCK=1
 ANTHROPIC_MODEL                    # 선택한 모델
-ANTHROPIC_DEFAULT_OPUS_MODEL       # global.anthropic.claude-opus-4-8
-ANTHROPIC_DEFAULT_SONNET_MODEL     # global.anthropic.claude-sonnet-4-6
-ANTHROPIC_DEFAULT_HAIKU_MODEL      # global.anthropic.claude-haiku-4-5-20251001-v1:0
-ANTHROPIC_SMALL_FAST_MODEL         # us.anthropic.claude-haiku-4-5-20251001-v1:0
+ANTHROPIC_DEFAULT_OPUS_MODEL       # global.anthropic.claude-opus-5-5 (Opus 5.6을 고르면 opus-5-6)
+ANTHROPIC_DEFAULT_SONNET_MODEL     # global.anthropic.claude-sonnet-5-6
+ANTHROPIC_DEFAULT_HAIKU_MODEL      # global.anthropic.claude-haiku-5-5
+ANTHROPIC_SMALL_FAST_MODEL         # global.anthropic.claude-haiku-5-5
 CLAUDE_CODE_MAX_OUTPUT_TOKENS      # 선택한 토큰 수 (기본값: 16384)
 ENABLE_PROMPT_CACHING_1H=1         # 1시간 prompt 캐싱 활성화
 ```
@@ -129,10 +130,9 @@ bash 02-setup-vscode-settings.sh
 
 | 설정 | 값 |
 |------|-----|
-| `ANTHROPIC_MODEL` | `global.anthropic.claude-opus-4-8` |
-| `ANTHROPIC_SMALL_FAST_MODEL` | `us.anthropic.claude-haiku-4-5-20251001-v1:0` |
-| `CLAUDE_CODE_SUBAGENT_MODEL` | `global.anthropic.claude-opus-4-8` |
-| `MAX_THINKING_TOKENS` | `10240` |
+| `ANTHROPIC_MODEL` | `global.anthropic.claude-opus-5-5` |
+| `ANTHROPIC_SMALL_FAST_MODEL` | `global.anthropic.claude-haiku-5-5` |
+| `CLAUDE_CODE_SUBAGENT_MODEL` | `global.anthropic.claude-opus-5-5` |
 | `CLAUDE_CODE_MAX_OUTPUT_TOKENS` | `16384` |
 | `ENABLE_PROMPT_CACHING_1H` | `1` |
 
@@ -264,7 +264,7 @@ bash 06-switch-mode.sh setup        # 전체 프로필 재설정
 | `CLAUDE_CODE_USE_BEDROCK` | (해제) | (해제) | `1` |
 | `AWS_BEARER_TOKEN_BEDROCK` | (해제) | (해제) | Bedrock API 키 |
 | `ANTHROPIC_MODEL` | (기본값 사용) | (기본값 사용) | `global.anthropic.claude-*` |
-| 모델 ID 형식 | `claude-opus-4-7` 등 | `claude-opus-4-7` 등 | `global.anthropic.claude-opus-4-7` 등 |
+| 모델 ID 형식 | `claude-opus-5-6` 등 | `claude-opus-5-6` 등 | `global.anthropic.claude-opus-5-5` 등 |
 | `ENABLE_PROMPT_CACHING_1H` | 자동 (설정 불필요) | `1` | `1` |
 
 **전환 후 반드시:**

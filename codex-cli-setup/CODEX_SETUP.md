@@ -40,7 +40,7 @@ source ~/.bashrc
 - API Provider 선택 (OpenAI / Amazon Bedrock / 커스텀)
 - API 키 (필수, 입력 내용 숨김) - 선택한 Provider에서 발급한 키를 `OPENAI_API_KEY` 환경변수에 저장합니다. Bedrock 선택 시 Amazon Bedrock API 키를 입력하며, OpenAI Platform API 키를 입력하지 않습니다.
 - `OPENAI_BASE_URL` - Base URL (Bedrock/커스텀 선택 시)
-- 모델 선택: 스크립트 기본값은 `gpt-5.3-codex`. GPT-6 Astra는 `7`(직접 입력)을 선택하고 OpenAI 직접 접속에는 `gpt-6-astra`, Bedrock에는 `openai.gpt-6-astra` 입력
+- 모델 선택: 스크립트 기본값은 `gpt-6.3-astra`. Bedrock을 고르면 `openai.` 접두사가 자동으로 붙습니다. 목록에 없는 모델(예: `gpt-6-astra`)은 `5`(직접 입력)를 선택하고, Bedrock이면 `openai.gpt-6-astra`처럼 접두사까지 입력
 
 <strong>설정되는 환경변수:</strong>
 
