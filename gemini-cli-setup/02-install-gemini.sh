@@ -55,7 +55,7 @@ fi
 
 # GEMINI_API_KEY 확인
 if [ -n "${GEMINI_API_KEY:-}" ]; then
-    ok "GEMINI_API_KEY: 설정됨 (${GEMINI_API_KEY:0:10}...)"
+    ok "GEMINI_API_KEY: 설정됨"
 elif [ -n "${GOOGLE_CLOUD_PROJECT:-}" ]; then
     ok "GOOGLE_CLOUD_PROJECT: ${GOOGLE_CLOUD_PROJECT} (Vertex AI 모드)"
 else

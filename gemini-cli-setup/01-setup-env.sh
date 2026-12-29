@@ -29,7 +29,8 @@ echo
 
 # Provider별 설정
 if [ "$PROVIDER" = "google-ai" ]; then
-    read -p "GEMINI_API_KEY 값을 입력하세요: " API_KEY
+    read -r -s -p "GEMINI_API_KEY 값을 입력하세요 (입력 내용 숨김): " API_KEY
+    echo
     if [ -z "$API_KEY" ]; then
         echo "오류: GEMINI_API_KEY 값이 비어있습니다."
         echo "  Google AI Studio에서 발급: https://aistudio.google.com/apikey"

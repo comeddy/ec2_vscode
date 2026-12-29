@@ -29,7 +29,8 @@ echo
 
 if [ "$AUTH_MODE" = "aistudio" ]; then
     # Google AI Studio 모드
-    read -p "GEMINI_API_KEY 값을 입력하세요: " GEMINI_KEY
+    read -r -s -p "GEMINI_API_KEY 값을 입력하세요 (입력 내용 숨김): " GEMINI_KEY
+    echo
 
     if [ -z "$GEMINI_KEY" ]; then
         echo "오류: GEMINI_API_KEY 값이 비어있습니다."
@@ -104,7 +105,7 @@ EOF
     echo "bashrc에 설정이 추가되었습니다."
     echo
     echo "설정된 환경변수:"
-    echo "  GEMINI_API_KEY = ${GEMINI_KEY:0:10}...${GEMINI_KEY: -4}"
+    echo "  GEMINI_API_KEY = 설정됨"
     echo "  GEMINI_MODEL   = $SELECTED_MODEL"
 else
     cat >> "$BASHRC_FILE" << EOF

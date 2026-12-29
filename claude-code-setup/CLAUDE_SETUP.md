@@ -117,9 +117,10 @@ bash 02-setup-vscode-settings.sh
 ```
 
 **대화형 입력 항목:**
-- `AWS_BEARER_TOKEN_BEDROCK` - AWS Bearer Token
+- `AWS_BEARER_TOKEN_BEDROCK` - Amazon Bedrock API 키 (필수, 입력 내용 숨김)
 
 **동작:**
+- 설정 파일과 백업은 본인만 읽을 수 있게 저장 (권한 600)
 - 기존 `settings.json` 백업 (타임스탬프 포함)
 - Claude Code 설정 JSON 생성
 - 기존 파일이 있으면 `jq`로 병합, 없으면 새로 생성

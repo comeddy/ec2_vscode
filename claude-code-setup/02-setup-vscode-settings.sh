@@ -43,7 +43,17 @@ if ! command -v jq &> /dev/null; then
 fi
 
 # AWS Bearer Token 입력 받기
-read -p "AWS_BEARER_TOKEN_BEDROCK 값을 입력하세요: " AWS_TOKEN
+echo "Amazon Bedrock API 키는 AWS 콘솔의 Amazon Bedrock → API keys에서 발급합니다."
+read -r -s -p "AWS_BEARER_TOKEN_BEDROCK (Bedrock API 키, 입력 내용 숨김): " AWS_TOKEN
+echo
+
+if [ -z "$AWS_TOKEN" ]; then
+    echo -e "${RED}오류: Bedrock API 키가 비어있습니다.${NC}"
+    exit 1
+fi
+
+# 설정 파일과 백업에 API 키가 들어가므로 본인만 읽을 수 있게 만듭니다
+umask 077
 
 # 디렉토리 생성 (없는 경우)
 mkdir -p "$SETTINGS_DIR"
@@ -52,6 +62,7 @@ mkdir -p "$SETTINGS_DIR"
 if [ -f "$SETTINGS_FILE" ]; then
     BACKUP_FILE="$SETTINGS_FILE.backup.$(date +%Y%m%d_%H%M%S)"
     cp "$SETTINGS_FILE" "$BACKUP_FILE"
+    chmod 600 "$BACKUP_FILE"
     echo ""
     echo -e "${YELLOW}기존 설정 파일 백업됨: ${BACKUP_FILE}${NC}"
 fi
@@ -148,6 +159,7 @@ fi
 
 # 임시 파일 삭제
 rm -f "$TEMP_FILE" "$TEMP_EXISTING"
+chmod 600 "$SETTINGS_FILE"
 
 # 결과 출력
 echo ""
@@ -157,10 +169,10 @@ echo -e "${GREEN}==========================================${NC}"
 echo ""
 echo "경로: $SETTINGS_FILE"
 echo ""
-echo -e "${BLUE}현재 설정 내용:${NC}"
+echo -e "${BLUE}Claude Code 설정 (API 키는 숨김):${NC}"
 echo "-------------------------------------"
-cat "$SETTINGS_FILE"
-echo ""
+jq -r '."claudeCode.environmentVariables"[]
+    | if (.name | test("TOKEN_BEDROCK|KEY|SECRET")) then "  \(.name) = (숨김)" else "  \(.name) = \(.value)" end' "$SETTINGS_FILE"
 echo "-------------------------------------"
 echo ""
 echo "====================================="

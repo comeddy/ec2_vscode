@@ -59,7 +59,7 @@ fi
 
 # OPENAI_API_KEY 확인
 if [ -n "${OPENAI_API_KEY:-}" ]; then
-    ok "OPENAI_API_KEY: 설정됨 (${OPENAI_API_KEY:0:10}...)"
+    ok "OPENAI_API_KEY: 설정됨"
 else
     warn "OPENAI_API_KEY가 설정되지 않았습니다."
     echo -e "${YELLOW}먼저 01-setup-openai-env.sh를 실행하세요.${NC}"

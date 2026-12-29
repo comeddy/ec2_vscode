@@ -8,7 +8,8 @@ echo "=== OpenAI Codex CLI 환경변수 설정 ==="
 echo
 
 # OPENAI_API_KEY 값 입력받기
-read -p "OPENAI_API_KEY 값을 입력하세요: " OPENAI_KEY
+read -r -s -p "OPENAI_API_KEY 값을 입력하세요 (입력 내용 숨김): " OPENAI_KEY
+echo
 
 if [ -z "$OPENAI_KEY" ]; then
     echo "오류: OPENAI_API_KEY 값이 비어있습니다."
@@ -77,7 +78,7 @@ echo
 echo "bashrc에 설정이 추가되었습니다."
 echo
 echo "설정된 환경변수:"
-echo "  OPENAI_API_KEY       = ${OPENAI_KEY:0:10}...${OPENAI_KEY: -4}"
+echo "  OPENAI_API_KEY       = 설정됨"
 echo "  CODEX_DEFAULT_MODEL  = $SELECTED_MODEL"
 echo "  CODEX_APPROVAL_MODE  = $SELECTED_APPROVAL"
 echo

@@ -40,7 +40,6 @@
   - 설치가 끝나기 전에는 CloudFront URL에서 접속 오류(502)가 날 수 있습니다.
   - 진행 상황은 EC2의 `/var/log/user-data.log`에서 봅니다.
   - `/var/lib/vscode-setup.done` 파일이 있으면 설치가 끝난 것입니다.
-  - ECS용 템플릿에는 이 기능이 없습니다.
 
 ### 이미 배포한 스택을 업데이트할 때
 

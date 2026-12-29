@@ -226,17 +226,19 @@ setup_subscription() {
     fi
 
     if [ -n "$existing_key" ]; then
-        local masked="${existing_key:0:10}...${existing_key: -4}"
+        local masked="...${existing_key: -4}"
         echo -e "  현재 API Key: ${DIM}$masked${NC}"
         read -p "  새로 입력하시겠습니까? (y/n) [n]: " CHANGE_KEY
         CHANGE_KEY="${CHANGE_KEY:-n}"
         if [ "$CHANGE_KEY" = "y" ] || [ "$CHANGE_KEY" = "Y" ]; then
-            read -p "  ANTHROPIC_API_KEY: " SUB_API_KEY
+            read -r -s -p "  ANTHROPIC_API_KEY (입력 내용 숨김): " SUB_API_KEY
+            echo
         else
             SUB_API_KEY="$existing_key"
         fi
     else
-        read -p "  ANTHROPIC_API_KEY: " SUB_API_KEY
+        read -r -s -p "  ANTHROPIC_API_KEY (입력 내용 숨김): " SUB_API_KEY
+        echo
     fi
 
     if [ -z "$SUB_API_KEY" ]; then

@@ -39,8 +39,6 @@ ALB에 퍼블릭 IP와 퍼블릭 DNS 레코드가 없으므로 인터넷에서 A
 - <strong>셸 접속</strong>: SSM Session Manager를 씁니다. SSH와 22번 포트는 열지 않습니다. 새 VPC에는 SSM용 VPC Endpoint를 만듭니다. CDK로 기존 VPC에 배포할 때는 이미 있는 Endpoint를 확인해 중복 생성을 건너뜁니다.
 - <strong>EBS 암호화</strong>: 100GB gp3 볼륨을 암호화합니다.
 
-ECS용 템플릿 3개는 예외입니다. 아직 `VSCodePassword` 파라미터로 비밀번호를 받습니다.
-
 이전 구조(인터넷 연결 ALB + `X-Custom-Secret` 헤더)는 쓰지 않습니다. ALB가 Public Subnet에 노출되어 있었고, CDK로 배포하면 ALB Security Group에 `0.0.0.0/0` 규칙이 추가되는 문제가 있었습니다.
 
 ALB 인바운드를 더 좁히려면, 배포 후 소스를 CloudFront가 만든 보안 그룹 `CloudFront-VPCOrigins-Service-SG`로 바꿉니다. 이 보안 그룹은 VPC 오리진이 생성된 뒤에야 생기므로 템플릿에서는 Prefix List를 씁니다. 참고: [Restrict access with VPC origins](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-vpc-origins.html).
@@ -145,12 +143,8 @@ aws iam attach-role-policy \
 │   ├── vscode_existing_vpc.yaml  #   기존 VPC 배포 (Private Subnet 2개 필요)
 │   ├── vscode_secure.yml         #   새 VPC + 내부 ALB + TGW Attach 서브넷, 비밀번호는 Secrets Manager
 │   ├── ec2vscode.yaml            #   기존 VPC, ALB 없이 CloudFront → VPC 오리진 → EC2 (Amazon Linux 2023)
-│   ├── ec2vscode_ubuntu.yaml     #   위와 동일 구조 (Ubuntu 24.04)
-│   ├── vscode_server_ecs.yaml    #   ECS 기반
-│   ├── vscode_server_multiuser.yaml # 멀티유저
-│   └── vscode_user_stack.yaml    #   유저별 Nested Stack
+│   └── ec2vscode_ubuntu.yaml     #   위와 동일 구조 (Ubuntu 24.04)
 │
-└── legacy/                       # 레거시 헬퍼 스크립트
-    ├── deploy_vscode_existing_vpc.sh # 기존 VPC 배포 스크립트 (templates/vscode_existing_vpc.yaml 사용)
-    └── ...
+└── legacy/                       # 이전 배포 스크립트
+    └── deploy_vscode_existing_vpc.sh # 기존 VPC 배포 스크립트 (templates/vscode_existing_vpc.yaml 사용)
 ```
