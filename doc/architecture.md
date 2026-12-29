@@ -63,7 +63,7 @@ CDK 배포 시 EC2 인스턴스에 다음 IAM Role이 생성됩니다.
 
 | 항목 | 값 |
 |------|-----|
-| Role 이름 | `VscodeServerStack-VSCode-Role` |
+| Role 이름 | `<스택 이름>-VSCode-Role` (기본 `VscodeServerStack-VSCode-Role`) |
 | 사용 주체 | EC2 인스턴스 (VSCode Server) |
 
 <strong>연결된 정책:</strong>

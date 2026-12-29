@@ -60,6 +60,16 @@ aws cloudformation describe-stacks --stack-name VscodeServerStack --region <Regi
 
 기존 VPC를 쓰거나 이미 배포한 스택을 업데이트한다면 [배포 전에 알아 둘 것](doc/deployment.md#배포-전에-알아-둘-것)을 먼저 읽으세요.
 
+### 같은 계정에 하나 더 배포하기
+
+다른 리전에 배포하더라도 스택 이름을 바꿔야 합니다. 스택 이름으로 만드는 IAM Role 이름은 계정에서 하나만 쓸 수 있기 때문입니다.
+
+```bash
+STACK_NAME=VscodeServerStack-usw2 bash deploy_vscode.sh
+```
+
+이름은 영문자로 시작하고 영문, 숫자, 하이픈만 써서 24자 이내로 짓습니다. 이후 조회와 삭제 명령에도 이 이름을 씁니다.
+
 ## 배포 후 AI 도구 설정
 
 VSCode Server 터미널의 저장소 폴더에서 실행합니다. 저장소가 없으면 먼저 `git clone`으로 받습니다.
@@ -95,6 +105,7 @@ Gemini CLI를 쓰려면 [Gemini 설정 가이드](gemini-cli-setup/GEMINI_SETUP.
 |------|-------------|
 | 접속하면 502 오류가 남 | EC2에서 설치가 아직 진행 중일 수 있습니다. SSM으로 접속해 `/var/log/user-data.log`를 확인하세요. `/var/lib/vscode-setup.done` 파일이 있으면 설치가 끝난 것입니다. |
 | 배포가 `Block Public Access enabled`로 실패함 | 기존 VPC에 BPA 예외가 없습니다. [BPA 설정](doc/deployment.md#준비할-것)을 보세요. |
+| 배포가 IAM Role `already exists` 오류로 실패함 | 같은 계정에 같은 이름의 스택이 이미 있습니다. [스택 이름을 바꿔](#같은-계정에-하나-더-배포하기) 배포하세요. |
 | 조회한 비밀번호가 맞지 않음 | 이전 버전 스택을 업데이트하면 서버는 예전 비밀번호를 계속 씁니다. [업데이트할 때](doc/deployment.md#이미-배포한-스택을-업데이트할-때)를 보세요. |
 
 ## 삭제
@@ -103,7 +114,7 @@ Gemini CLI를 쓰려면 [Gemini 설정 가이드](gemini-cli-setup/GEMINI_SETUP.
 aws cloudformation delete-stack --stack-name VscodeServerStack --region <Region>
 ```
 
-10~15분 이상 걸릴 수 있습니다. CDK bootstrap 리소스는 남으므로, 필요하면 [스택 삭제](doc/deployment.md#스택-삭제)를 보고 정리하세요.
+`STACK_NAME`을 지정해 배포했다면 그 이름을 넣으세요. 10~15분 이상 걸릴 수 있습니다. CDK bootstrap 리소스는 남으므로, 필요하면 [스택 삭제](doc/deployment.md#스택-삭제)를 보고 정리하세요.
 
 ## 상세 문서
 

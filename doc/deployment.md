@@ -158,6 +158,8 @@ aws secretsmanager get-secret-value --region "$DEPLOY_REGION" \
 cd ~/ec2_vscode/infra-cdk
 npm install
 npx cdk destroy VscodeServerStack --region <Region> --force
+# STACK_NAME을 지정해 배포했다면 같은 값을 앞에 붙입니다. 붙이지 않으면 기본 이름의 스택이 삭제 대상이 됩니다
+# STACK_NAME=VscodeServerStack-usw2 npx cdk destroy VscodeServerStack --region <Region> --force
 
 # 방법 2: AWS CLI
 aws cloudformation delete-stack --stack-name VscodeServerStack --region <Region>

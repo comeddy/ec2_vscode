@@ -24,6 +24,16 @@ BOLD='\033[1m'; DIM='\033[2m'
 WORK_DIR="$(cd "$(dirname "$0")" && pwd)"
 CDK_DIR="$WORK_DIR/infra-cdk"
 
+# 스택 이름. IAM Role 이름은 계정에서 하나만 쓸 수 있으므로, 같은 계정에 두 번째로 배포할 때 바꿉니다.
+# Stack name. IAM role names are unique per account; change it for a second deployment.
+#   예 / e.g.: STACK_NAME=VscodeServerStack-usw2 bash deploy_vscode.sh
+# ALB 이름(32자 제한)이 "<스택 이름>-Int-ALB"이므로 24자까지 / max 24 chars (ALB name limit)
+export STACK_NAME="${STACK_NAME:-VscodeServerStack}"
+if ! [[ "$STACK_NAME" =~ ^[A-Za-z][A-Za-z0-9-]{0,23}$ ]]; then
+    echo -e "${RED}오류: STACK_NAME은 영문자로 시작하는 24자 이내의 영문, 숫자, 하이픈이어야 합니다 / ERROR: invalid STACK_NAME${NC}"
+    exit 1
+fi
+
 echo ""
 echo -e "${CYAN}=================================================================${NC}"
 echo -e "${CYAN}   VSCode Server 인프라 배포 / Infrastructure Deployment${NC}"
@@ -388,6 +398,7 @@ echo -e "  ${BOLD}┌───────────────────�
 echo -e "  ${BOLD}│  배포 설정 요약 / Deployment Summary             │${NC}"
 echo -e "  ${BOLD}├─────────────────────────────────────────────────┤${NC}"
 echo "  │  계정 / Account:    $ACCOUNT_ID"
+echo "  │  스택 / Stack:      $STACK_NAME"
 echo "  │  리전 / Region:     $REGION"
 echo "  │  인스턴스 / Type:   $INSTANCE_TYPE"
 echo "  │  구조 / Arch:       CloudFront → VPC Origin → Internal ALB → EC2"
@@ -553,7 +564,7 @@ echo ""
 echo -e "${CYAN}결과 파싱 / Parsing outputs...${NC}"
 
 OUTPUTS=$(aws cloudformation describe-stacks \
-    --stack-name VscodeServerStack --region "$REGION" \
+    --stack-name "$STACK_NAME" --region "$REGION" \
     --query "Stacks[0].Outputs" --output json 2>/dev/null || echo "[]")
 
 parse_output() {
@@ -570,7 +581,7 @@ echo -e "${GREEN}===============================================================
 echo -e "${GREEN}   배포 완료 / Deployment Complete${NC}"
 echo -e "${GREEN}=================================================================${NC}"
 echo ""
-echo "  스택 / Stack:       VscodeServerStack"
+echo "  스택 / Stack:       $STACK_NAME"
 echo "  리전 / Region:      $REGION"
 echo "  계정 / Account:     $ACCOUNT_ID"
 echo "  인스턴스 / Instance: $INSTANCE_ID ($INSTANCE_TYPE)"
@@ -598,7 +609,7 @@ echo -e "  ${BOLD}┌───────────────────�
 echo -e "  ${BOLD}│  EC2 IAM Role                                               │${NC}"
 echo -e "  ${BOLD}├─────────────────────────────────────────────────────────────┤${NC}"
 echo -e "  │                                                             │"
-echo -e "  │  Role: ${GREEN}VscodeServerStack-VSCode-Role${NC}                        │"
+echo -e "  │  Role: ${GREEN}${STACK_NAME}-VSCode-Role${NC}                        │"
 echo -e "  │                                                             │"
 echo -e "  │  연결 정책 / Attached policies:                              │"
 echo -e "  │    - AmazonSSMManagedInstanceCore  (SSM 접속)               │"
@@ -606,7 +617,7 @@ echo -e "  │    - CloudWatchAgentServerPolicy   (모니터링)                
 echo -e "  │                                                             │"
 echo -e "  │  ${YELLOW}AdministratorAccess 추가 (전체 권한):${NC}                      │"
 echo -e "  │  aws iam attach-role-policy \\                              │"
-echo -e "  │    --role-name VscodeServerStack-VSCode-Role \\             │"
+echo -e "  │    --role-name ${STACK_NAME}-VSCode-Role \\             │"
 echo -e "  │    --policy-arn arn:aws:iam::aws:policy/AdministratorAccess │"
 echo -e "  │                                                             │"
 echo -e "  ${BOLD}└─────────────────────────────────────────────────────────────┘${NC}"
