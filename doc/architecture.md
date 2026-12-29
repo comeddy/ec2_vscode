@@ -2,6 +2,8 @@
 
 [README](../README.md)로 돌아가기 · [배포 상세 가이드](deployment.md)
 
+![VSCode on EC2 아키텍처](../VSCode%20on%20EC2.png)
+
 ```
 ① 웹   User ──HTTPS──> CloudFront ──VPC Origin──> Internal ALB (Private Subnet, HTTP:80) ──HTTP:8888──> EC2의 code-server (Private Subnet)
 ② 셸   User ──HTTPS──> Systems Manager (Session Manager) ──SSM VPC Endpoint──> EC2의 셸 (SSM Agent)
@@ -11,7 +13,8 @@
 
 ALB를 Private Subnet의 내부(internal) ALB로 두고, CloudFront가 <strong>VPC 오리진</strong>으로만 접근하는 구조입니다.
 ALB에 퍼블릭 IP와 퍼블릭 DNS 레코드가 없으므로 인터넷에서 ALB로 직접 접근하는 경로가 없습니다.
-그림 원본(SVG)은 [architecture-vpc-origin.svg](architecture-vpc-origin.svg)에 있습니다.
+
+그림을 수정할 때는 원본 [architecture-vpc-origin.svg](architecture-vpc-origin.svg)를 고친 뒤 PNG로 다시 저장하세요.
 
 ## 구성 요소
 
