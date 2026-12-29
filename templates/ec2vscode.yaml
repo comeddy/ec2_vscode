@@ -79,6 +79,18 @@ Parameters:
     Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-6.1-x86_64
     Description: "SSM parameter path of the Amazon Linux 2023 AMI"
 
+  CreateBpaExclusion:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: >-
+      Create VPC Block Public Access (BPA) exclusions (allow-bidirectional) on PrivateSubnetId (an existing subnet, so off by default).
+      CloudFront cannot create a VPC origin in a subnet where BPA is in effect.
+      Set to "false" if the account does not use BPA or the exclusions already exist.
+
+Conditions:
+  ShouldCreateBpaExclusion: !Equals [!Ref CreateBpaExclusion, "true"]
+
 Resources:
   # code-server password: generated here, read by the instance at boot.
   # Retrieve it with the command in the PasswordCommand output.
@@ -162,8 +174,33 @@ Resources:
           #!/bin/bash
           # Do not add "set -x": this script handles the code-server password.
           set -euo pipefail
-          exec > >(tee /var/log/user-data.log) 2>&1
+          exec > >(tee -a /var/log/user-data.log) 2>&1
           echo "user-data start: $(date)"
+
+          # Resume support: account patch automation can reboot a new instance while
+          # this script is still running, and cloud-init runs user data only once.
+          # A oneshot unit re-runs the script on later boots until the marker file
+          # exists, so every step below must be safe to repeat.
+          SETUP_DONE=/var/lib/vscode-setup.done
+          SETUP_SCRIPT=/usr/local/sbin/vscode-setup.sh
+          if [ -f "$SETUP_DONE" ]; then echo "setup already complete"; exit 0; fi
+          if [ "$0" != "$SETUP_SCRIPT" ]; then install -m 700 "$0" "$SETUP_SCRIPT"; fi
+          cat > /etc/systemd/system/vscode-setup-resume.service <<EOF
+          [Unit]
+          Description=Resume VSCode server setup after an interrupted first boot
+          After=network-online.target cloud-final.service
+          Wants=network-online.target
+          ConditionPathExists=!$SETUP_DONE
+
+          [Service]
+          Type=oneshot
+          ExecStart=/bin/bash $SETUP_SCRIPT
+
+          [Install]
+          WantedBy=multi-user.target
+          EOF
+          systemctl daemon-reload
+          systemctl enable vscode-setup-resume.service
 
           # Base packages
           dnf update -y --allowerasing
@@ -178,8 +215,10 @@ Resources:
           CS_VERSION=4.126.0
           CS_PKG="code-server-$CS_VERSION-linux-$CS_ARCH"
           cd /tmp
+          rm -rf "$CS_PKG" "$CS_PKG.tar.gz"
           wget -q "https://github.com/coder/code-server/releases/download/v$CS_VERSION/$CS_PKG.tar.gz"
           tar -xzf "$CS_PKG.tar.gz"
+          rm -rf /usr/local/lib/code-server
           mv "$CS_PKG" /usr/local/lib/code-server
           ln -sf /usr/local/lib/code-server/bin/code-server /usr/local/bin/code-server
           rm -f "$CS_PKG.tar.gz"
@@ -225,6 +264,9 @@ Resources:
           # Claude Code CLI (optional; see claude-code-setup/ for configuration)
           npm install -g @anthropic-ai/claude-code || echo "[WARN] Claude Code CLI install failed"
 
+          # Setup finished: stop re-running on boot.
+          touch "$SETUP_DONE"
+          systemctl disable vscode-setup-resume.service || true
           echo "user-data done: $(date)"
       Tags:
         - Key: Name
@@ -233,6 +275,21 @@ Resources:
   # CloudFront VPC origin -> EC2 instance
   # CloudFront creates service-managed ENIs in the instance's private subnet
   # (security group "CloudFront-VPCOrigins-Service-SG"). Creation can take up to 15 min.
+  # VPC Block Public Access: CloudFront cannot place VPC origin ENIs in a subnet
+  # where BPA is in effect, so the origin subnets need an exclusion.
+  # The subnets stay private (no route to the internet gateway).
+  BpaExclusionPrivateSubnet:
+    Type: AWS::EC2::VPCBlockPublicAccessExclusion
+    Condition: ShouldCreateBpaExclusion
+    Properties:
+      InternetGatewayExclusionMode: allow-bidirectional
+      SubnetId: !Ref PrivateSubnetId
+      Tags:
+        - Key: Name
+          Value: !Sub '${AWS::StackName}-vpc-origin-bpa-exclusion'
+        - Key: Purpose
+          Value: CloudFront VPC origin
+
   CloudFrontVpcOrigin:
     Type: AWS::CloudFront::VpcOrigin
     Properties:
@@ -245,6 +302,9 @@ Resources:
         OriginSSLProtocols:
           - TLSv1.2
       Tags:
+        # Fn::If + Ref makes the origin wait for the exclusion only when it is created
+        - Key: BpaExclusionPrivateSubnet
+          Value: !If [ShouldCreateBpaExclusion, !Ref BpaExclusionPrivateSubnet, "not-created-by-this-stack"]
         - Key: Name
           Value: !Sub '${AWS::StackName}-VpcOrigin'
 

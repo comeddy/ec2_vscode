@@ -415,6 +415,21 @@ echo "  SSM Endpoints   : ${CREATE_SSM}"
 echo "  CF Prefix List  : ${CF_PREFIX_LIST_ID}"
 echo "============================================="
 echo ""
+# VPC Block Public Access (BPA): BPA가 켜져 있으면 VPC 오리진이 놓이는
+# 프라이빗 서브넷에 예외(exclusion)가 있어야 합니다. 기존 서브넷이므로 확인 후에만 만듭니다.
+CREATE_BPA="false"
+BPA_MODE=$(aws ec2 describe-vpc-block-public-access-options --region "${AWS_REGION}" \
+    --query "VpcBlockPublicAccessOptions.InternetGatewayBlockMode" --output text 2>/dev/null || echo "off")
+if [ -n "${BPA_MODE}" ] && [ "${BPA_MODE}" != "None" ] && [ "${BPA_MODE}" != "off" ]; then
+    echo "VPC Block Public Access: ${BPA_MODE}"
+    echo "  프라이빗 서브넷 2개에 BPA 예외(allow-bidirectional)가 없으면 VPC 오리진 생성이 실패합니다."
+    read -rp "  스택이 예외를 생성할까요? 이미 있으면 N (y/N): " BPA_CONFIRM
+    if [[ "${BPA_CONFIRM}" =~ ^[yY]$ ]]; then
+        CREATE_BPA="true"
+    fi
+    echo ""
+fi
+
 read -rp "배포를 진행하시겠습니까? (y/N): " CONFIRM
 if [[ ! "${CONFIRM}" =~ ^[yY]$ ]]; then
     echo "배포가 취소되었습니다."
@@ -441,6 +456,7 @@ output=$(aws cloudformation deploy \
         "InstanceType=${INSTANCE_TYPE}" \
         "AmazonLinux2023AmiId=${AMI_SSM_PATH}" \
         "CreateSSMEndpoints=${CREATE_SSM}" \
+        "CreateBpaExclusion=${CREATE_BPA}" \
     --region "${AWS_REGION}" 2>&1) || {
     if echo "$output" | grep -qi "No changes to deploy"; then
         echo "스택에 변경 사항이 없습니다."

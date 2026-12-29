@@ -128,6 +128,8 @@ ALB가 공개 서브넷에 노출되어 있었고, CDK 경로에서는 ALB Secur
 
 - <strong>EC2 아키텍처</strong>: CDK의 AMI는 ARM64로 고정되어 있습니다. CDK 배포에서는 `t4g`, `m7g`, `r7g` 계열을 선택하세요. `vscode_server_secure.yaml`은 x86_64 AMI와 설치 파일을 사용하므로 `t3`, `m7i` 계열을 선택합니다. 선택 목록에 다른 아키텍처가 있어도 현재 구현에서는 호환되지 않습니다.
 - <strong>VPC 오리진 전제 조건</strong>: VPC에 Internet Gateway가 연결되어 있어야 하고(표식 용도이며 오리진 트래픽은 경유하지 않음), 내부 ALB용으로 서로 다른 AZ의 Private Subnet 2개와 여유 IPv4 주소가 필요합니다. 기존 VPC를 선택할 때 `deploy_vscode.sh`가 Internet Gateway 유무를 확인합니다.
+- <strong>VPC Block Public Access(BPA)</strong>: 리전에 BPA가 켜져 있으면 VPC 오리진이 놓이는 프라이빗 서브넷에 예외(exclusion, `allow-bidirectional`)가 있어야 합니다. 없으면 VPC 오리진 생성이 `Block Public Access enabled` 오류로 실패합니다. 스택이 직접 VPC를 만드는 경우(CDK 새 VPC, `vscode_server_secure.yaml`, `templates/vscode_secure.yml`)는 기본으로 예외를 생성합니다. 기존 VPC에 배포하는 경우(`vscode_existing_vpc.yaml`, `ec2vscode*.yaml`, CDK 기존 VPC)는 기본으로 생성하지 않으며 `CreateBpaExclusion=true` 또는 CDK 컨텍스트 `-c createBpaExclusion=true`로 켭니다. 같은 서브넷에 예외가 이미 있으면 `false`로 두세요. 예외를 걸어도 서브넷은 인터넷 게이트웨이 경로가 없는 프라이빗 서브넷 그대로입니다.
+- <strong>최초 부팅 중 재부팅</strong>: 계정에 신규 인스턴스를 자동 패치하는 설정(예: Systems Manager `AWS-RunPatchBaseline` 연결)이 있으면 UserData 실행 도중 인스턴스가 재부팅될 수 있습니다. UserData는 스스로를 `/usr/local/sbin/vscode-setup.sh`로 복사하고 `vscode-setup-resume.service`를 등록해, 완료 표식(`/var/lib/vscode-setup.done`)이 생길 때까지 다음 부팅에서 설치를 이어서 실행합니다. 진행 상황은 `/var/log/user-data.log`에서 확인합니다. (ECS용 템플릿은 해당 없음)
 - <strong>VPC 오리진 미지원 AZ</strong>: `us-east-1`의 `use1-az3`, `ap-northeast-1`의 `apne1-az3` 등 일부 AZ는 VPC 오리진을 지원하지 않습니다. 새 VPC는 이름순 앞 2개 AZ를 사용하며, `deploy_vscode.sh`가 해당 AZ가 미지원이면 경고합니다.
 - <strong>배포 시간</strong>: VPC 오리진 생성에 최대 15분이 걸려 전체 배포는 15~25분가량 소요됩니다.
 - <strong>기존 스택 업데이트</strong>: ALB, 대상 그룹, 리스너가 새 리소스로 교체되고 CloudFront 오리진이 바뀝니다. 스택 밖에서 수동으로 바꾼 설정(대체 도메인, 인증서, 추가 리스너 규칙 등)은 업데이트 과정에서 사라질 수 있으므로 먼저 `cdk diff`로 확인하세요.
@@ -250,6 +252,7 @@ aws secretsmanager get-secret-value --region "$AWS_REGION" \
 |---------|------------|-------------------------------|
 | CloudFrontPrefixListId | 필수, 배포 스크립트가 조회. 내부 ALB의 유일한 인바운드 소스 | 필수, 배포 리전에서 조회 |
 | InstanceType | `t4g.2xlarge` (현재 ARM64 AMI) | `m7i.2xlarge` (현재 x86_64 AMI) |
+| CreateBpaExclusion | 컨텍스트 `createBpaExclusion`. 새 VPC는 `true`, 기존 VPC는 `false` | `true` (기존 VPC용 템플릿은 `false`) |
 | (비밀번호) | 파라미터 없음. Secrets Manager가 생성 | 파라미터 없음. Secrets Manager가 생성 |
 | ExistingVpcId | 빈 문자열. 실제 전환에는 위 CDK 컨텍스트 필요 | 미지원 |
 | VpcName | `mgmt-vpc` | 미지원 |

@@ -186,7 +186,32 @@ export class VscodeStack extends cdk.Stack {
     userData.addCommands(
       '#!/bin/bash',
       'set -euxo pipefail',
-      'exec > >(tee /var/log/user-data.log) 2>&1',
+      'exec > >(tee -a /var/log/user-data.log) 2>&1',
+      '',
+      '# Resume after an interrupted first boot. cloud-init runs this script only',
+      '# once, so a reboot in the middle (for example by patch automation) would',
+      '# leave the box half-installed. A oneshot unit re-runs the script on later',
+      '# boots until the marker file exists, so every step below must be safe to repeat.',
+      'SETUP_DONE=/var/lib/vscode-setup.done',
+      'SETUP_SCRIPT=/usr/local/sbin/vscode-setup.sh',
+      'if [ -f "$SETUP_DONE" ]; then echo "setup already complete"; exit 0; fi',
+      'if [ "$0" != "$SETUP_SCRIPT" ]; then install -m 700 "$0" "$SETUP_SCRIPT"; fi',
+      'cat > /etc/systemd/system/vscode-setup-resume.service <<RESUMEEOF',
+      '[Unit]',
+      'Description=Resume VSCode server setup after an interrupted first boot',
+      'After=network-online.target cloud-final.service',
+      'Wants=network-online.target',
+      'ConditionPathExists=!$SETUP_DONE',
+      '',
+      '[Service]',
+      'Type=oneshot',
+      'ExecStart=/bin/bash $SETUP_SCRIPT',
+      '',
+      '[Install]',
+      'WantedBy=multi-user.target',
+      'RESUMEEOF',
+      'systemctl daemon-reload',
+      'systemctl enable vscode-setup-resume.service',
       'echo "Starting user-data script at $(date)"',
       '',
       '# System update',
@@ -219,7 +244,7 @@ export class VscodeStack extends cdk.Stack {
       'else',
       '  curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o awscliv2.zip',
       'fi',
-      'unzip -q awscliv2.zip && ./aws/install && rm -rf aws awscliv2.zip',
+      'unzip -qo awscliv2.zip && ./aws/install --update && rm -rf aws awscliv2.zip',
       '',
       '# SSM Plugin',
       'if [ "$ARCH" = "aarch64" ]; then',
@@ -244,8 +269,10 @@ export class VscodeStack extends cdk.Stack {
       'else',
       '  CS_PKG="code-server-${CS_VERSION}-linux-amd64"',
       'fi',
+      'rm -rf "${CS_PKG}" "${CS_PKG}.tar.gz"*',
       'wget -q "https://github.com/coder/code-server/releases/download/v${CS_VERSION}/${CS_PKG}.tar.gz"',
       'tar -xzf "${CS_PKG}.tar.gz"',
+      'rm -rf /usr/local/lib/code-server',
       'mv "${CS_PKG}" /usr/local/lib/code-server',
       'ln -sf /usr/local/lib/code-server/bin/code-server /usr/local/bin/code-server',
       'rm -f "${CS_PKG}.tar.gz"',
@@ -296,7 +323,8 @@ export class VscodeStack extends cdk.Stack {
       '  KIRO_ZIP="kirocli-x86_64-linux.zip"',
       'fi',
       'if curl --proto "=https" --tlsv1.2 -sSf "https://desktop-release.q.us-east-1.amazonaws.com/latest/${KIRO_ZIP}" -o kirocli.zip; then',
-      '  unzip -q kirocli.zip',
+      '  rm -rf kirocli',
+      '  unzip -qo kirocli.zip',
       '  if [ -d "kirocli/bin" ]; then',
       '    chmod +x kirocli/bin/*',
       '    cp kirocli/bin/* /usr/local/bin/',
@@ -341,6 +369,10 @@ export class VscodeStack extends cdk.Stack {
       'rm -f amazon-cloudwatch-agent.rpm',
       '',
       'echo "VSCode Server setup completed at $(date)"',
+      '',
+      '# Setup finished: stop re-running on boot.',
+      'touch "$SETUP_DONE"',
+      'systemctl disable vscode-setup-resume.service || true',
     );
 
     this.instance = new ec2.Instance(this, 'VSCodeServer', {
@@ -421,6 +453,29 @@ export class VscodeStack extends cdk.Stack {
       httpPort: 80,
       protocolPolicy: cloudfront.OriginProtocolPolicy.HTTP_ONLY,
     });
+
+    // VPC Block Public Access (BPA): CloudFront cannot place VPC origin ENIs in a
+    // subnet where BPA is in effect, so the ALB's private subnets need an
+    // exclusion. The subnets stay private (no route to the internet gateway).
+    // Default: on for a VPC this stack creates, off for an existing VPC.
+    // Override with -c createBpaExclusion=true|false.
+    const bpaContext = this.node.tryGetContext('createBpaExclusion');
+    const createBpaExclusion = bpaContext !== undefined
+      ? String(bpaContext) === 'true'
+      : this.node.tryGetContext('useExistingVpc') !== 'true';
+    if (createBpaExclusion) {
+      this.vpc.selectSubnets({ subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS }).subnets.forEach((subnet, i) => {
+        const exclusion = new ec2.CfnVPCBlockPublicAccessExclusion(this, `BpaExclusionPrivateSubnet${i + 1}`, {
+          internetGatewayExclusionMode: 'allow-bidirectional',
+          subnetId: subnet.subnetId,
+          tags: [
+            { key: 'Name', value: `${this.stackName}-vpc-origin-bpa-exclusion` },
+            { key: 'Purpose', value: 'CloudFront VPC origin to internal ALB' },
+          ],
+        });
+        vpcOrigin.node.addDependency(exclusion);
+      });
+    }
 
     const albOrigin = origins.VpcOrigin.withVpcOrigin(vpcOrigin, {
       domainName: this.alb.loadBalancerDnsName,

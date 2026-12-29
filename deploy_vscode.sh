@@ -509,6 +509,30 @@ if [ "$SKIP_VPC_ENDPOINTS" = "true" ]; then
     CDK_CONTEXT="$CDK_CONTEXT -c skipVpcEndpoints=true"
 fi
 
+# VPC Block Public Access (BPA)
+# BPA가 켜진 리전에서는 VPC 오리진이 놓이는 프라이빗 서브넷에 예외(exclusion)가 있어야 합니다.
+# With BPA on, CloudFront cannot create a VPC origin unless the origin subnets have an exclusion.
+#  - 새 VPC: 스택이 프라이빗 서브넷 2개에 예외를 만듭니다 (기본 동작).
+#  - 기존 VPC: 다른 워크로드에 영향을 줄 수 있으므로 확인 후에만 만듭니다.
+BPA_MODE=$(aws ec2 describe-vpc-block-public-access-options --region "$REGION" \
+    --query "VpcBlockPublicAccessOptions.InternetGatewayBlockMode" --output text 2>/dev/null || echo "off")
+if [ -z "$BPA_MODE" ] || [ "$BPA_MODE" = "None" ]; then BPA_MODE="off"; fi
+if [ "$BPA_MODE" != "off" ]; then
+    echo ""
+    echo -e "  ${YELLOW}VPC Block Public Access: $BPA_MODE${NC}"
+    if [ -n "$EXISTING_VPC_ID" ]; then
+        echo "  기존 VPC의 프라이빗 서브넷에 BPA 예외(allow-bidirectional)가 없으면 VPC 오리진 생성이 실패합니다."
+        echo "  Without a BPA exclusion on the private subnets, VPC origin creation fails."
+        read -p "  스택이 예외를 생성할까요? 이미 있으면 n / Let the stack create it? (y/n) [n]: " BPA_CONFIRM
+        if [ "$BPA_CONFIRM" = "y" ] || [ "$BPA_CONFIRM" = "Y" ]; then
+            CDK_CONTEXT="$CDK_CONTEXT -c createBpaExclusion=true"
+        fi
+    else
+        echo "  새 VPC의 프라이빗 서브넷 2개에 BPA 예외(allow-bidirectional)를 생성합니다."
+        echo "  The stack creates BPA exclusions on its two private subnets."
+    fi
+fi
+
 echo ""
 echo -e "  ${CYAN}CDK 배포 중... (VPC 오리진 생성 포함 15-25분) / Deploying via CDK (15-25 min incl. VPC origin)...${NC}"
 echo ""
