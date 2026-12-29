@@ -7,27 +7,39 @@ AWS CDK / CloudFormation을 사용하여 보안이 강화된 VSCode Server + Cla
 ![VSCode on EC2 Architecture](VSCode%20on%20EC2.png)
 
 ```
-User ──HTTPS──> CloudFront ──HTTP:80──> ALB (Custom Header) ──HTTP:8888──> EC2 (Private Subnet)
+User ──HTTPS──> CloudFront ──VPC Origin──> Internal ALB (Private Subnet, HTTP:80) ──HTTP:8888──> EC2 (Private Subnet)
 ```
+
+ALB를 Private Subnet의 내부(internal) ALB로 두고, CloudFront가 <strong>VPC 오리진</strong>으로만 접근하는 구조입니다.
+ALB에 퍼블릭 IP와 퍼블릭 DNS 레코드가 없으므로 인터넷에서 ALB로 직접 접근하는 경로가 없습니다.
+그림 원본(SVG)은 [doc/architecture-vpc-origin.svg](doc/architecture-vpc-origin.svg)에 있습니다.
 
 ### 구성 요소
 
 | 구성 요소 | 설명 |
 |---------|------|
 | VPC | 신규 생성 시 10.254.0.0/16. 기존 VPC 선택은 CDK 배포에서 지원 |
-| Public Subnet A/B | ALB, NAT Gateway 1개 |
-| Private Subnet A/B | VSCode Server EC2 1대 배치 |
-| CloudFront | HTTPS 종료, ALB 오리진 |
-| ALB | Custom Header 검증. CloudFront Prefix List 제한은 아래 배포 방식별 제약 참조 |
-| EC2 | code-server + Claude Code + Kiro CLI |
+| Public Subnet A/B | NAT Gateway 1개 (아웃바운드 전용). ALB와 EC2는 두지 않음 |
+| Private Subnet A/B | 내부 ALB, VSCode Server EC2 1대, CloudFront VPC 오리진 ENI, SSM VPC Endpoint |
+| CloudFront | HTTPS 종료. 유일한 진입점 |
+| CloudFront VPC 오리진 | CloudFront가 Private Subnet에 서비스 관리형 ENI를 만들어 내부 ALB로 연결 |
+| ALB | 내부(internal) 스킴, HTTP:80. 인바운드는 CloudFront origin-facing Prefix List만 허용 |
+| EC2 | code-server + Claude Code + Kiro CLI. 인바운드는 ALB Security Group(8888)만 허용 |
 
 ### 보안 기능
 
-- <strong>CloudFront Prefix List</strong>: CloudFormation 템플릿은 ALB Security Group에서 CloudFront origin-facing IP만 허용. CDK 경로는 아래 구현 제약 참조
-- <strong>X-Custom-Secret Header</strong>: ALB 리스너에 도달한 요청의 헤더가 일치하지 않으면 403 반환
+- <strong>내부 ALB + CloudFront VPC 오리진</strong>: ALB가 Private Subnet에만 있어 퍼블릭 IP가 없습니다. CloudFront만 VPC 오리진을 통해 ALB에 도달합니다
+- <strong>ALB Security Group</strong>: 인바운드는 CloudFront origin-facing Prefix List의 TCP 80만 허용합니다. `0.0.0.0/0` 규칙은 없습니다 (CDK 리스너에 `open: false` 지정)
 - <strong>Private Subnet</strong>: VSCode Server가 Private Subnet에 배치되어 직접 인터넷 노출 없음
 - <strong>SSM VPC Endpoints</strong>: 신규 VPC에 SSM용 엔드포인트 생성. CDK의 기존 VPC 선택 시에는 기존 엔드포인트 검사 결과에 따라 생성을 건너뜀
 - <strong>EBS 암호화</strong>: 100GB gp3 볼륨 암호화 활성화
+- <strong>비밀번호는 Secrets Manager에 보관</strong>: 스택이 24자 비밀번호를 생성하고 EC2가 부팅할 때 인스턴스 역할로 읽습니다. 템플릿, 스택 파라미터, UserData, 스택 출력에는 남지 않습니다 (ECS용 템플릿 3개는 예외로, 아직 `VSCodePassword` 파라미터를 받습니다)
+
+이전 구조(인터넷 연결 ALB + CloudFront Prefix List + `X-Custom-Secret` 헤더)는 사용하지 않습니다.
+ALB가 공개 서브넷에 노출되어 있었고, CDK 경로에서는 ALB Security Group에 `0.0.0.0/0` 규칙이 추가되는 문제가 있었습니다.
+
+더 좁게 제한하려면 배포 후 ALB Security Group의 인바운드 소스를 CloudFront가 만든 서비스 관리형 보안 그룹(`CloudFront-VPCOrigins-Service-SG`)으로 바꿀 수 있습니다.
+이 보안 그룹은 VPC 오리진이 생성된 뒤에만 존재하므로 템플릿에서는 Prefix List를 사용합니다. 참고: [Restrict access with VPC origins](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-vpc-origins.html).
 
 ### EC2 UserData 설치 항목
 
@@ -54,11 +66,12 @@ User ──HTTPS──> CloudFront ──HTTP:80──> ALB (Custom Header) ─�
 ├── vscode_server_secure.yaml     # 메인 CloudFormation 템플릿
 ├── deploy_vscode.sh              # 대화형 CDK 배포 스크립트
 ├── README.md
-├── VSCode on EC2.png
+├── VSCode on EC2.png             # 아키텍처 그림
+├── doc/architecture-vpc-origin.svg # 아키텍처 그림 원본 (SVG)
 │
 ├── infra-cdk/                    # CDK TypeScript 프로젝트
 │   ├── bin/app.ts                #   App 진입점
-│   ├── lib/vscode-stack.ts       #   메인 스택 (VPC, ALB, EC2, CloudFront, SSM)
+│   ├── lib/vscode-stack.ts       #   메인 스택 (VPC, 내부 ALB, EC2, CloudFront VPC 오리진, SSM)
 │   ├── package.json
 │   ├── tsconfig.json
 │   └── cdk.json
@@ -90,18 +103,17 @@ User ──HTTPS──> CloudFront ──HTTP:80──> ALB (Custom Header) ─�
 │   ├── 05-install-skills.sh      #   Kiro CLI 스킬 설치 (36개)
 │   └── KIRO_SETUP.md             #   상세 설정 가이드
 │
-├── templates/                    # 대체 CloudFormation 템플릿
-│   ├── ec2vscode.yaml            #   기본 VPC 단순 배포
-│   ├── ec2vscode_ubuntu.yaml     #   Ubuntu 기반
-│   ├── vscode_existing_vpc.yaml  #   기존 VPC 배포
+├── templates/                    # 대체 CloudFormation 템플릿 (모두 CloudFront VPC 오리진, 퍼블릭 오리진 없음)
+│   ├── vscode_existing_vpc.yaml  #   기존 VPC 배포 (Private Subnet 2개 필요)
+│   ├── vscode_secure.yml         #   새 VPC + 내부 ALB + TGW Attach 서브넷, 비밀번호는 Secrets Manager
+│   ├── ec2vscode.yaml            #   기존 VPC, ALB 없이 CloudFront → VPC 오리진 → EC2 (Amazon Linux 2023)
+│   ├── ec2vscode_ubuntu.yaml     #   위와 동일 구조 (Ubuntu 24.04)
 │   ├── vscode_server_ecs.yaml    #   ECS 기반
 │   ├── vscode_server_multiuser.yaml # 멀티유저
-│   ├── vscode_user_stack.yaml    #   유저별 Nested Stack
-│   └── vscode_secure.yml         #   보안 강화 (S3 중첩)
+│   └── vscode_user_stack.yaml    #   유저별 Nested Stack
 │
 └── legacy/                       # 레거시 헬퍼 스크립트
-    ├── defaultvpcid.sh
-    ├── deploy_vscode_existing_vpc.sh
+    ├── deploy_vscode_existing_vpc.sh # 기존 VPC 배포 스크립트 (templates/vscode_existing_vpc.yaml 사용)
     └── ...
 ```
 
@@ -115,10 +127,16 @@ User ──HTTPS──> CloudFront ──HTTP:80──> ALB (Custom Header) ─�
 ### 현재 배포 구현의 제약
 
 - <strong>EC2 아키텍처</strong>: CDK의 AMI는 ARM64로 고정되어 있습니다. CDK 배포에서는 `t4g`, `m7g`, `r7g` 계열을 선택하세요. `vscode_server_secure.yaml`은 x86_64 AMI와 설치 파일을 사용하므로 `t3`, `m7i` 계열을 선택합니다. 선택 목록에 다른 아키텍처가 있어도 현재 구현에서는 호환되지 않습니다.
-- <strong>CDK의 ALB 접근 제한</strong>: `infra-cdk/lib/vscode-stack.ts`의 `addListener`에 `open`이 지정되어 있지 않아 기본값 `true`로 전체 IP에 대한 수신 규칙이 추가됩니다. CloudFront Prefix List만 허용하려면 리스너에 `open: false`를 적용해야 합니다. CloudFormation 템플릿에는 이 자동 개방 동작이 없습니다.
+- <strong>VPC 오리진 전제 조건</strong>: VPC에 Internet Gateway가 연결되어 있어야 하고(표식 용도이며 오리진 트래픽은 경유하지 않음), 내부 ALB용으로 서로 다른 AZ의 Private Subnet 2개와 여유 IPv4 주소가 필요합니다. 기존 VPC를 선택할 때 `deploy_vscode.sh`가 Internet Gateway 유무를 확인합니다.
+- <strong>VPC Block Public Access(BPA)</strong>: 리전에 BPA가 켜져 있으면 VPC 오리진이 놓이는 프라이빗 서브넷에 예외(exclusion, `allow-bidirectional`)가 있어야 합니다. 없으면 VPC 오리진 생성이 `Block Public Access enabled` 오류로 실패합니다. 스택이 직접 VPC를 만드는 경우(CDK 새 VPC, `vscode_server_secure.yaml`, `templates/vscode_secure.yml`)는 기본으로 예외를 생성합니다. 기존 VPC에 배포하는 경우(`vscode_existing_vpc.yaml`, `ec2vscode*.yaml`, CDK 기존 VPC)는 기본으로 생성하지 않으며 `CreateBpaExclusion=true` 또는 CDK 컨텍스트 `-c createBpaExclusion=true`로 켭니다. 같은 서브넷에 예외가 이미 있으면 `false`로 두세요. 예외를 걸어도 서브넷은 인터넷 게이트웨이 경로가 없는 프라이빗 서브넷 그대로입니다.
+- <strong>최초 부팅 중 재부팅</strong>: 계정에 신규 인스턴스를 자동 패치하는 설정(예: Systems Manager `AWS-RunPatchBaseline` 연결)이 있으면 UserData 실행 도중 인스턴스가 재부팅될 수 있습니다. UserData는 스스로를 `/usr/local/sbin/vscode-setup.sh`로 복사하고 `vscode-setup-resume.service`를 등록해, 완료 표식(`/var/lib/vscode-setup.done`)이 생길 때까지 다음 부팅에서 설치를 이어서 실행합니다. 진행 상황은 `/var/log/user-data.log`에서 확인합니다. (ECS용 템플릿은 해당 없음)
+- <strong>VPC 오리진 미지원 AZ</strong>: `us-east-1`의 `use1-az3`, `ap-northeast-1`의 `apne1-az3` 등 일부 AZ는 VPC 오리진을 지원하지 않습니다. 새 VPC는 이름순 앞 2개 AZ를 사용하며, `deploy_vscode.sh`가 해당 AZ가 미지원이면 경고합니다.
+- <strong>배포 시간</strong>: VPC 오리진 생성에 최대 15분이 걸려 전체 배포는 15~25분가량 소요됩니다.
+- <strong>기존 스택 업데이트</strong>: ALB, 대상 그룹, 리스너가 새 리소스로 교체되고 CloudFront 오리진이 바뀝니다. 스택 밖에서 수동으로 바꾼 설정(대체 도메인, 인증서, 추가 리스너 규칙 등)은 업데이트 과정에서 사라질 수 있으므로 먼저 `cdk diff`로 확인하세요.
+- <strong>기존 스택의 비밀번호</strong>: 이전 버전으로 배포한 스택을 업데이트하면 `VSCodePassword` 파라미터가 사라지고 Secrets Manager 비밀이 새로 생기지만, UserData는 인스턴스 최초 부팅 때만 실행되므로 실행 중인 code-server는 예전 비밀번호를 그대로 씁니다. 이 경우 `PasswordCommand` 출력값은 실제 비밀번호와 다릅니다. 인스턴스를 교체하거나 `~/.config/code-server/config.yaml`을 직접 고쳐야 일치합니다.
 - <strong>기존 VPC 선택</strong>: CDK의 `ExistingVpcId` 파라미터만 지정해서는 기존 VPC로 전환되지 않습니다. `deploy_vscode.sh`가 함께 전달하는 `useExistingVpc` / `vpcId` 컨텍스트가 필요합니다.
 
-위 사항은 저장소 코드의 현재 동작입니다. [CDK 리스너의 `open` 기본값](https://docs.aws.amazon.com/cdk/api/v2/docs/aws-cdk-lib.aws_elasticloadbalancingv2.ApplicationListener.html)도 함께 확인하세요.
+위 사항은 저장소 코드의 현재 동작입니다. 지원 리전과 AZ 예외는 [Supported AWS Regions for VPC origins](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-vpc-origins.html)에서 확인하세요.
 
 ## Quick Start (CDK 배포)
 
@@ -141,15 +159,17 @@ bash deploy_vscode.sh
 - <strong>리전</strong>: 서울, 도쿄, 버지니아 등 12개 리전
 - <strong>VPC</strong>: 새 VPC 생성 (10.254.0.0/16) 또는 기존 VPC 선택
 - <strong>인스턴스 타입</strong>: ARM64 Graviton (기본 t4g.2xlarge). 현재 CDK AMI 제약에 따라 ARM64 계열 선택
-- <strong>비밀번호</strong>: VSCode Server 접속 비밀번호 (8자 이상)
+비밀번호는 입력받지 않습니다. 스택이 Secrets Manager에 생성합니다.
 
-배포 완료 후 CloudFront URL과 SSM 접속 명령이 출력됩니다.
+배포 완료 후 CloudFront URL, 비밀번호 조회 명령, SSM 접속 명령이 출력됩니다. VPC 오리진 생성 때문에 15~25분가량 걸립니다.
 
 ### 3. 접속
 
 ```bash
 # 방법 1: 브라우저 (CloudFront URL)
-# 배포 완료 시 출력된 URL로 접속, 비밀번호 입력
+# 배포 완료 시 출력된 URL로 접속한 뒤, 스택 출력 PasswordCommand의 명령으로 조회한 비밀번호 입력
+aws cloudformation describe-stacks --stack-name VscodeServerStack --region <Region> \
+  --query "Stacks[0].Outputs[?OutputKey=='PasswordCommand'].OutputValue" --output text
 
 # 방법 2: SSM Session Manager
 aws ssm start-session --target <InstanceId> --region <Region>
@@ -161,7 +181,7 @@ aws ssm start-session --target <InstanceId> --region <Region>
 다른 리전으로 변경할 때는 해당 리전의 `AvailabilityZoneA` / `AvailabilityZoneB`도 함께 지정합니다.
 
 ```bash
-# 배포와 Prefix List 조회에 같은 리전 사용
+# 배포와 Prefix List 조회에 같은 리전 사용 (Prefix List는 내부 ALB Security Group의 유일한 인바운드 소스)
 DEPLOY_REGION="ap-northeast-2"
 
 # CloudFront Prefix List ID 조회
@@ -176,7 +196,6 @@ aws cloudformation deploy \
   --capabilities CAPABILITY_NAMED_IAM \
   --parameter-overrides \
     CloudFrontPrefixListId="$CF_PREFIX_LIST_ID" \
-    VSCodePassword="YourPassword123" \
   --region "$DEPLOY_REGION"
 
 # CloudFront URL 확인
@@ -184,7 +203,46 @@ aws cloudformation describe-stacks \
   --stack-name mgmt-vpc \
   --query "Stacks[0].Outputs[?OutputKey=='CloudFrontURL'].OutputValue" \
   --output text --region "$DEPLOY_REGION"
+
+# 비밀번호 조회 명령 확인 (출력된 명령을 실행하면 비밀번호가 나옵니다)
+aws cloudformation describe-stacks \
+  --stack-name mgmt-vpc \
+  --query "Stacks[0].Outputs[?OutputKey=='PasswordCommand'].OutputValue" \
+  --output text --region "$DEPLOY_REGION"
 ```
+
+### 대체 템플릿
+
+`templates/` 아래 템플릿 중 아래 3종은 메인 템플릿과 같은 방식으로 비밀번호를 Secrets Manager에 둡니다.
+
+| 템플릿 | 경로 | VPC | 필수 파라미터 |
+|--------|------|-----|---------------|
+| `vscode_secure.yml` | CloudFront → VPC 오리진 → 내부 ALB → EC2 | 새로 생성 (TGW Attach 서브넷 포함) | `CloudFrontPrefixListId` |
+| `ec2vscode.yaml` / `ec2vscode_ubuntu.yaml` | CloudFront → VPC 오리진 → EC2 (ALB 없음) | 기존 VPC 사용 | `VpcId`, `PrivateSubnetId`, `CloudFrontPrefixListId` |
+
+```bash
+# 예: 기존 VPC의 프라이빗 서브넷에 단일 인스턴스 배포
+aws cloudformation deploy \
+  --region "$AWS_REGION" \
+  --template-file templates/ec2vscode.yaml \
+  --stack-name my-vscode-single \
+  --parameter-overrides \
+    VpcId="vpc-xxxxxxxx" \
+    PrivateSubnetId="subnet-xxxxxxxx" \
+    CloudFrontPrefixListId="$PREFIX_LIST_ID" \
+  --capabilities CAPABILITY_IAM
+
+# 비밀번호 조회 (스택 출력 PasswordCommand와 동일)
+aws secretsmanager get-secret-value --region "$AWS_REGION" \
+  --secret-id "$(aws cloudformation describe-stack-resource --region "$AWS_REGION" \
+      --stack-name my-vscode-single --logical-resource-id VSCodePasswordSecret \
+      --query 'StackResourceDetail.PhysicalResourceId' --output text)" \
+  --query SecretString --output text
+```
+
+- `ec2vscode*.yaml`의 서브넷은 NAT 등으로 아웃바운드 인터넷이 되는 프라이빗 서브넷이어야 합니다. 부팅 시 code-server와 패키지를 내려받습니다.
+- 세 템플릿 모두 SSH(22) 규칙, 퍼블릭 IP, `AdministratorAccess`가 없습니다. 셸 접속은 SSM Session Manager를 씁니다.
+- 세 템플릿은 정적 검사(cfn-lint)만 통과했고 실제 배포 검증은 하지 않았습니다.
 
 ## Parameters
 
@@ -192,9 +250,10 @@ aws cloudformation describe-stacks \
 
 | 파라미터 | CDK 기본값 | CloudFormation 직접 배포 기본값 |
 |---------|------------|-------------------------------|
-| CloudFrontPrefixListId | 필수, 배포 스크립트가 조회 | 필수, 배포 리전에서 조회 |
+| CloudFrontPrefixListId | 필수, 배포 스크립트가 조회. 내부 ALB의 유일한 인바운드 소스 | 필수, 배포 리전에서 조회 |
 | InstanceType | `t4g.2xlarge` (현재 ARM64 AMI) | `m7i.2xlarge` (현재 x86_64 AMI) |
-| VSCodePassword | 필수, 최소 8자 | 필수, 최소 8자 |
+| CreateBpaExclusion | 컨텍스트 `createBpaExclusion`. 새 VPC는 `true`, 기존 VPC는 `false` | `true` (기존 VPC용 템플릿은 `false`) |
+| (비밀번호) | 파라미터 없음. Secrets Manager가 생성 | 파라미터 없음. Secrets Manager가 생성 |
 | ExistingVpcId | 빈 문자열. 실제 전환에는 위 CDK 컨텍스트 필요 | 미지원 |
 | VpcName | `mgmt-vpc` | 미지원 |
 | AvailabilityZoneA / B | CDK가 선택 | `ap-northeast-2a` / `ap-northeast-2b` |
@@ -208,8 +267,9 @@ aws cloudformation describe-stacks \
 | CloudFrontURL | CloudFrontURL | VSCode Server 접속 URL (HTTPS) |
 | InstanceId | VSCodeServerInstanceId | EC2 Instance ID (SSM 접속용) |
 | PrivateIP | VSCodeServerPrivateIP | EC2 Private IP |
-| PublicALBEndpoint | PublicALBEndpoint | ALB DNS. SG에서 차단되면 연결이 성립하지 않으며, 리스너에 도달한 요청은 헤더 불일치 시 403 |
-| CustomHeaderSecret | CustomHeaderSecret | `<스택 이름>-secret-<AWS 계정 ID>` 형식의 헤더 값 |
+| InternalALBEndpoint | InternalALBEndpoint | 내부 ALB DNS. 사설 IP로만 해석되어 인터넷에서 접근할 수 없음 |
+| VpcOriginId | VpcOriginId | CloudFront VPC 오리진 ID |
+| PasswordCommand | PasswordCommand | code-server 비밀번호를 출력하는 명령 (`secretsmanager:GetSecretValue` 권한 필요) |
 | SSMAccess | AccessInstructions | SSM 접속 명령 또는 접속 안내 |
 
 ## EC2 IAM Role
@@ -227,6 +287,7 @@ CDK 배포 시 EC2 인스턴스에 다음 IAM Role이 생성됩니다.
 |------|------|
 | `AmazonSSMManagedInstanceCore` | SSM Session Manager 접속 |
 | `CloudWatchAgentServerPolicy` | CloudWatch 모니터링 및 로그 수집 |
+| 인라인 정책 (비밀 읽기) | 이 스택의 code-server 비밀번호 비밀 1개에 대한 `secretsmanager:GetSecretValue`, `DescribeSecret` |
 
 <strong>AdministratorAccess 추가 (전체 권한):</strong>
 
@@ -252,7 +313,7 @@ npx cdk destroy VscodeServerStack --region <Region> --force
 aws cloudformation delete-stack --stack-name VscodeServerStack --region <Region>
 ```
 
-> CloudFront 배포가 포함되어 있어 삭제까지 10~15분 소요될 수 있습니다.
+> CloudFront 배포와 VPC 오리진이 포함되어 있어 삭제에 10~15분 이상 걸릴 수 있습니다.
 
 ### CDK Bootstrap 리소스 정리 (선택)
 

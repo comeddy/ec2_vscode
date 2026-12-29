@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: '2010-09-09'
-Description: 'VSCode Server into Existing VPC — CloudFront -> Internet-facing ALB -> Private EC2 (Custom Header Protection)'
+Description: 'VSCode Server into Existing VPC - CloudFront -> VPC Origin -> Internal ALB (private subnets) -> Private EC2'
 
 Metadata:
   "AWS::CloudFormation::Interface":
@@ -9,14 +9,12 @@ Metadata:
         Parameters:
          - VpcId
          - VpcCIDR
-         - PublicSubnetA
-         - PublicSubnetB
          - PrivateSubnetA
+         - PrivateSubnetB
       - Label:
           default: "VSCode Configuration"
         Parameters:
          - InstanceType
-         - VSCodePassword
       - Label:
           default: "Optional"
         Parameters:
@@ -25,28 +23,25 @@ Metadata:
 Parameters:
   CloudFrontPrefixListId:
     Type: String
-    Description: CloudFront origin-facing managed prefix list ID
+    AllowedPattern: '^pl-[0-9a-f]+$'
+    Description: CloudFront origin-facing managed prefix list ID (com.amazonaws.global.cloudfront.origin-facing). Only source allowed into the internal ALB.
 
   VpcId:
     Type: AWS::EC2::VPC::Id
-    Description: "Existing VPC ID"
+    Description: "Existing VPC ID. An internet gateway must be attached to this VPC (CloudFront VPC origin prerequisite; traffic is not routed through it)."
 
   VpcCIDR:
     Type: String
     Description: "VPC CIDR block (for SSM endpoint security group)"
     Default: "10.0.0.0/16"
 
-  PublicSubnetA:
-    Type: AWS::EC2::Subnet::Id
-    Description: "Public Subnet A (for ALB, AZ-1)"
-
-  PublicSubnetB:
-    Type: AWS::EC2::Subnet::Id
-    Description: "Public Subnet B (for ALB, AZ-2)"
-
   PrivateSubnetA:
     Type: AWS::EC2::Subnet::Id
-    Description: "Private Subnet (for EC2 instance)"
+    Description: "Private Subnet A (EC2 instance + internal ALB, AZ-1). Needs a NAT route for package installs."
+
+  PrivateSubnetB:
+    Type: AWS::EC2::Subnet::Id
+    Description: "Private Subnet B (internal ALB, AZ-2). Must be in a different AZ from Private Subnet A."
 
   InstanceType:
     Type: String
@@ -63,12 +58,6 @@ Parameters:
       - m7i.xlarge
       - m7i.2xlarge
 
-  VSCodePassword:
-    Type: String
-    NoEcho: true
-    MinLength: 8
-    Description: "Password for VSCode Server (minimum 8 characters)"
-
   AmazonLinux2023AmiId:
     Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
     Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-6.1-x86_64
@@ -79,7 +68,17 @@ Parameters:
     AllowedValues: ["true", "false"]
     Description: "Create SSM VPC Endpoints (set false if already exist in VPC)"
 
+  CreateBpaExclusion:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: >-
+      Create VPC Block Public Access (BPA) exclusions (allow-bidirectional) on PrivateSubnetA and PrivateSubnetB (existing subnets, so off by default).
+      CloudFront cannot create a VPC origin in a subnet where BPA is in effect.
+      Set to "false" if the account does not use BPA or the exclusions already exist.
+
 Conditions:
+  ShouldCreateBpaExclusion: !Equals [!Ref CreateBpaExclusion, "true"]
   ShouldCreateSSMEndpoints: !Equals [!Ref CreateSSMEndpoints, "true"]
 
 Resources:
@@ -87,21 +86,23 @@ Resources:
   # -----------------------------------------------------------------------
   # Security Groups
   # -----------------------------------------------------------------------
-  PublicALBSecurityGroup:
+  # The only way into the internal ALB is CloudFront, arriving through the
+  # VPC origin ENIs. No 0.0.0.0/0 and no VPC CIDR rule.
+  InternalALBSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
-      GroupDescription: "ALB SG - HTTP from CloudFront origin-facing only"
-      GroupName: !Sub '${AWS::StackName}-Public-ALB-SG'
+      GroupDescription: "Internal ALB SG - HTTP from CloudFront VPC origin only"
+      GroupName: !Sub '${AWS::StackName}-Internal-ALB-SG'
       VpcId: !Ref VpcId
       SecurityGroupIngress:
         - IpProtocol: tcp
           FromPort: 80
           ToPort: 80
           SourcePrefixListId: !Ref CloudFrontPrefixListId
-          Description: "HTTP from CloudFront origin-facing only"
+          Description: "HTTP from CloudFront VPC origin (origin-facing prefix list) only"
       Tags:
         - Key: Name
-          Value: !Sub '${AWS::StackName}-Public-ALB-SG'
+          Value: !Sub '${AWS::StackName}-Internal-ALB-SG'
 
   VSCodeSecurityGroup:
     Type: AWS::EC2::SecurityGroup
@@ -113,8 +114,8 @@ Resources:
         - IpProtocol: tcp
           FromPort: 8888
           ToPort: 8888
-          SourceSecurityGroupId: !Ref PublicALBSecurityGroup
-          Description: "VSCode port from Public ALB only"
+          SourceSecurityGroupId: !Ref InternalALBSecurityGroup
+          Description: "VSCode port from internal ALB only"
       Tags:
         - Key: Name
           Value: !Sub '${AWS::StackName}-VSCode-SG'
@@ -178,6 +179,16 @@ Resources:
       SecurityGroupIds:
         - !Ref SSMSecurityGroup
 
+  # code-server password: generated here, read by the instance at boot.
+  # It never appears in the template, stack parameters, UserData or outputs.
+  VSCodePasswordSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: !Sub 'code-server password for stack ${AWS::StackName}'
+      GenerateSecretString:
+        PasswordLength: 24
+        ExcludePunctuation: true
+
   # -----------------------------------------------------------------------
   # IAM Role for EC2
   # -----------------------------------------------------------------------
@@ -195,6 +206,14 @@ Resources:
       ManagedPolicyArns:
         - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
         - arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy
+      Policies:
+        - PolicyName: ReadVSCodePassword
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref VSCodePasswordSecret
       Tags:
         - Key: Name
           Value: !Sub '${AWS::StackName}-VSCode-Role'
@@ -229,7 +248,32 @@ Resources:
           set -euxo pipefail
 
           # Log all output
-          exec > >(tee /var/log/user-data.log) 2>&1
+          exec > >(tee -a /var/log/user-data.log) 2>&1
+
+          # Resume after an interrupted first boot. cloud-init runs this script only
+          # once, so a reboot in the middle (for example by patch automation) would
+          # leave the box half-installed. A oneshot unit re-runs the script on later
+          # boots until the marker file exists, so every step below must be safe to repeat.
+          SETUP_DONE=/var/lib/vscode-setup.done
+          SETUP_SCRIPT=/usr/local/sbin/vscode-setup.sh
+          if [ -f "$SETUP_DONE" ]; then echo "setup already complete"; exit 0; fi
+          if [ "$0" != "$SETUP_SCRIPT" ]; then install -m 700 "$0" "$SETUP_SCRIPT"; fi
+          cat > /etc/systemd/system/vscode-setup-resume.service <<EOF
+          [Unit]
+          Description=Resume VSCode server setup after an interrupted first boot
+          After=network-online.target cloud-final.service
+          Wants=network-online.target
+          ConditionPathExists=!$SETUP_DONE
+
+          [Service]
+          Type=oneshot
+          ExecStart=/bin/bash $SETUP_SCRIPT
+
+          [Install]
+          WantedBy=multi-user.target
+          EOF
+          systemctl daemon-reload
+          systemctl enable vscode-setup-resume.service
 
           echo "Starting user-data script at $(date)"
 
@@ -268,8 +312,8 @@ Resources:
 
           # Install AWS CLI v2
           wget "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -O "awscliv2.zip"
-          unzip awscliv2.zip
-          ./aws/install
+          unzip -qo awscliv2.zip
+          ./aws/install --update
           rm -rf aws awscliv2.zip
 
           # Install SSM Plugin
@@ -287,8 +331,10 @@ Resources:
 
           # Install code-server v4.126.0
           cd /tmp
+          rm -rf code-server-4.126.0-linux-amd64 code-server-4.126.0-linux-amd64.tar.gz*
           if wget https://github.com/coder/code-server/releases/download/v4.126.0/code-server-4.126.0-linux-amd64.tar.gz; then
             tar -xzf code-server-4.126.0-linux-amd64.tar.gz
+            rm -rf /usr/local/lib/code-server
             mv code-server-4.126.0-linux-amd64 /usr/local/lib/code-server
             ln -sf /usr/local/lib/code-server/bin/code-server /usr/local/bin/code-server
             rm code-server-4.126.0-linux-amd64.tar.gz
@@ -299,13 +345,24 @@ Resources:
           fi
 
           # Configure code-server
-          mkdir -p /home/ec2-user/.config/code-server
-          cat > /home/ec2-user/.config/code-server/config.yaml <<EOF
+          # Password: generated by Secrets Manager and read with the instance role.
+          # Tracing is off for this block so the value never reaches user-data.log.
+          set +x
+          VSCODE_PASSWORD=$(aws secretsmanager get-secret-value \
+            --secret-id "${VSCodePasswordSecret}" --region "${AWS::Region}" \
+            --query SecretString --output text)
+          install -d -m 700 -o ec2-user -g ec2-user /home/ec2-user/.config /home/ec2-user/.config/code-server
+          (
+            umask 077
+            cat > /home/ec2-user/.config/code-server/config.yaml <<EOF
           bind-addr: 0.0.0.0:8888
           auth: password
-          password: "${VSCodePassword}"
+          password: "$VSCODE_PASSWORD"
           cert: false
           EOF
+          )
+          unset VSCODE_PASSWORD
+          set -x
 
           chown -R ec2-user:ec2-user /home/ec2-user/.config
 
@@ -319,7 +376,6 @@ Resources:
           Type=simple
           User=ec2-user
           WorkingDirectory=/home/ec2-user
-          Environment="PASSWORD=${VSCodePassword}"
           ExecStart=/usr/local/bin/code-server --config /home/ec2-user/.config/code-server/config.yaml
           Restart=always
           RestartSec=10
@@ -334,7 +390,7 @@ Resources:
           systemctl start code-server
 
           # Install CloudWatch agent
-          wget https://s3.amazonaws.com/amazoncloudwatch-agent/amazon_linux/amd64/latest/amazon-cloudwatch-agent.rpm || echo "[WARN] CloudWatch agent download failed"
+          wget -O amazon-cloudwatch-agent.rpm https://s3.amazonaws.com/amazoncloudwatch-agent/amazon_linux/amd64/latest/amazon-cloudwatch-agent.rpm || echo "[WARN] CloudWatch agent download failed"
           if [ -f amazon-cloudwatch-agent.rpm ]; then
             rpm -U ./amazon-cloudwatch-agent.rpm || echo "[WARN] CloudWatch agent install failed"
             rm -f amazon-cloudwatch-agent.rpm
@@ -345,7 +401,8 @@ Resources:
           if curl --proto '=https' --tlsv1.2 -sSf \
             'https://desktop-release.q.us-east-1.amazonaws.com/latest/kirocli-x86_64-linux.zip' \
             -o 'kirocli.zip'; then
-            unzip -q kirocli.zip
+            rm -rf kirocli
+            unzip -qo kirocli.zip
             if [ -d "kirocli/bin" ]; then
               chmod +x kirocli/bin/*
               cp kirocli/bin/* /usr/local/bin/
@@ -392,37 +449,44 @@ Resources:
           # Signal completion
           echo "VSCode Server installation completed at $(date)" | tee -a /var/log/user-data.log
           echo "VSCode Server installation completed" > /var/log/vscode-setup.log
+
+          # Setup finished: stop re-running on boot.
+          touch "$SETUP_DONE"
+          systemctl disable vscode-setup-resume.service || true
       Tags:
         - Key: Name
           Value: !Sub '${AWS::StackName}-VSCode-Server'
 
   # -----------------------------------------------------------------------
-  # Internet-facing Application Load Balancer (Public Subnets)
+  # Internal Application Load Balancer (private subnets)
+  # No public IP and no public DNS record: it cannot be reached from the
+  # internet. CloudFront reaches it through the VPC origin below.
   # -----------------------------------------------------------------------
-  PublicALB:
+  InternalALB:
     Type: AWS::ElasticLoadBalancingV2::LoadBalancer
     Properties:
-      Name: !Sub "${AWS::StackName}-Public-ALB"
+      Name: !Sub "${AWS::StackName}-Internal-ALB"
       Type: application
-      Scheme: internet-facing
+      Scheme: internal
       IpAddressType: ipv4
       LoadBalancerAttributes:
         - Key: idle_timeout.timeout_seconds
           Value: 3600
+        - Key: routing.http.drop_invalid_header_fields.enabled
+          Value: true
       Subnets:
-        - !Ref PublicSubnetA
-        - !Ref PublicSubnetB
+        - !Ref PrivateSubnetA
+        - !Ref PrivateSubnetB
       SecurityGroups:
-        - !Ref PublicALBSecurityGroup
+        - !Ref InternalALBSecurityGroup
       Tags:
         - Key: Name
-          Value: !Sub '${AWS::StackName}-Public-ALB'
+          Value: !Sub '${AWS::StackName}-Internal-ALB'
 
-  PublicALBTargetGroup:
+  InternalALBTargetGroup:
     Type: AWS::ElasticLoadBalancingV2::TargetGroup
-    DependsOn: VSCodeServer
     Properties:
-      Name: !Sub "${AWS::StackName}-Public-TG"
+      Name: !Sub "${AWS::StackName}-Internal-TG"
       VpcId: !Ref VpcId
       Protocol: HTTP
       Port: 8888
@@ -451,58 +515,91 @@ Resources:
           Value: 86400
       Tags:
         - Key: Name
-          Value: !Sub '${AWS::StackName}-Public-TG'
+          Value: !Sub '${AWS::StackName}-Internal-TG'
 
-  PublicALBListener:
+  InternalALBListener:
     Type: AWS::ElasticLoadBalancingV2::Listener
     Properties:
-      LoadBalancerArn: !Ref PublicALB
+      LoadBalancerArn: !Ref InternalALB
       Protocol: HTTP
       Port: 80
       DefaultActions:
-        - Type: fixed-response
-          FixedResponseConfig:
-            StatusCode: 403
-            ContentType: text/plain
-            MessageBody: Access Denied
-
-  PublicALBListenerRule:
-    Type: AWS::ElasticLoadBalancingV2::ListenerRule
-    Properties:
-      ListenerArn: !Ref PublicALBListener
-      Priority: 1
-      Conditions:
-        - Field: http-header
-          HttpHeaderConfig:
-            HttpHeaderName: X-Custom-Secret
-            Values:
-              - !Sub '${AWS::StackName}-secret-${AWS::AccountId}'
-      Actions:
         - Type: forward
-          TargetGroupArn: !Ref PublicALBTargetGroup
+          TargetGroupArn: !Ref InternalALBTargetGroup
 
   # -----------------------------------------------------------------------
-  # CloudFront Distribution
+  # CloudFront VPC origin -> internal ALB
+  # CloudFront creates service-managed ENIs in the ALB's private subnets
+  # (security group "CloudFront-VPCOrigins-Service-SG"). Requires an internet
+  # gateway attached to the VPC (marker only). Creation can take up to 15 min.
+  # -----------------------------------------------------------------------
+  # VPC Block Public Access: CloudFront cannot place VPC origin ENIs in a subnet
+  # where BPA is in effect, so the origin subnets need an exclusion.
+  # The subnets stay private (no route to the internet gateway).
+  BpaExclusionPrivateSubnetA:
+    Type: AWS::EC2::VPCBlockPublicAccessExclusion
+    Condition: ShouldCreateBpaExclusion
+    Properties:
+      InternetGatewayExclusionMode: allow-bidirectional
+      SubnetId: !Ref PrivateSubnetA
+      Tags:
+        - Key: Name
+          Value: !Sub '${AWS::StackName}-vpc-origin-bpa-exclusion'
+        - Key: Purpose
+          Value: CloudFront VPC origin
+
+  BpaExclusionPrivateSubnetB:
+    Type: AWS::EC2::VPCBlockPublicAccessExclusion
+    Condition: ShouldCreateBpaExclusion
+    Properties:
+      InternetGatewayExclusionMode: allow-bidirectional
+      SubnetId: !Ref PrivateSubnetB
+      Tags:
+        - Key: Name
+          Value: !Sub '${AWS::StackName}-vpc-origin-bpa-exclusion'
+        - Key: Purpose
+          Value: CloudFront VPC origin
+
+  CloudFrontVpcOrigin:
+    Type: AWS::CloudFront::VpcOrigin
+    Properties:
+      VpcOriginEndpointConfig:
+        Name: !Sub '${AWS::StackName}-internal-alb'
+        Arn: !Ref InternalALB
+        HTTPPort: 80
+        HTTPSPort: 443
+        OriginProtocolPolicy: http-only
+        OriginSSLProtocols:
+          - TLSv1.2
+      Tags:
+        # Fn::If + Ref makes the origin wait for the exclusion only when it is created
+        - Key: BpaExclusionPrivateSubnetA
+          Value: !If [ShouldCreateBpaExclusion, !Ref BpaExclusionPrivateSubnetA, "not-created-by-this-stack"]
+        # Fn::If + Ref makes the origin wait for the exclusion only when it is created
+        - Key: BpaExclusionPrivateSubnetB
+          Value: !If [ShouldCreateBpaExclusion, !Ref BpaExclusionPrivateSubnetB, "not-created-by-this-stack"]
+        - Key: Name
+          Value: !Sub '${AWS::StackName}-VpcOrigin'
+
+  # -----------------------------------------------------------------------
+  # CloudFront Distribution (the single public entry point)
   # -----------------------------------------------------------------------
   CloudFrontDistribution:
     Type: AWS::CloudFront::Distribution
+    DependsOn: InternalALBListener
     Properties:
       DistributionConfig:
         Enabled: true
         Comment: !Sub "VSCode Server for ${AWS::StackName} (existing VPC)"
         Origins:
-          - Id: PublicALBOrigin
-            DomainName: !GetAtt PublicALB.DNSName
-            CustomOriginConfig:
-              HTTPPort: 80
-              OriginProtocolPolicy: http-only
+          - Id: InternalALBOrigin
+            DomainName: !GetAtt InternalALB.DNSName
+            VpcOriginConfig:
+              VpcOriginId: !GetAtt CloudFrontVpcOrigin.Id
               OriginReadTimeout: 60
               OriginKeepaliveTimeout: 5
-            OriginCustomHeaders:
-              - HeaderName: X-Custom-Secret
-                HeaderValue: !Sub '${AWS::StackName}-secret-${AWS::AccountId}'
         DefaultCacheBehavior:
-          TargetOriginId: PublicALBOrigin
+          TargetOriginId: InternalALBOrigin
           ViewerProtocolPolicy: redirect-to-https
           AllowedMethods:
             - GET
@@ -540,9 +637,13 @@ Outputs:
     Description: CloudFront Distribution URL (Use this to access VSCode)
     Value: !Sub "https://${CloudFrontDistribution.DomainName}"
 
-  PublicALBEndpoint:
-    Description: Public ALB DNS Name (Direct access will be denied - use CloudFront URL)
-    Value: !Sub "http://${PublicALB.DNSName}"
+  InternalALBEndpoint:
+    Description: Internal ALB DNS name (resolves to private IPs only - not reachable from the internet)
+    Value: !GetAtt InternalALB.DNSName
+
+  VpcOriginId:
+    Description: CloudFront VPC origin ID
+    Value: !GetAtt CloudFrontVpcOrigin.Id
 
   VSCodeServerInstanceId:
     Description: VSCode Server EC2 Instance ID
@@ -552,14 +653,14 @@ Outputs:
     Description: VSCode Server Private IP
     Value: !GetAtt VSCodeServer.PrivateIp
 
-  CustomHeaderSecret:
-    Description: Custom header secret used for CloudFront validation
-    Value: !Sub '${AWS::StackName}-secret-${AWS::AccountId}'
+  PasswordCommand:
+    Description: Command that prints the code-server password (requires secretsmanager:GetSecretValue)
+    Value: !Sub "aws secretsmanager get-secret-value --secret-id ${VSCodePasswordSecret} --query SecretString --output text --region ${AWS::Region}"
 
   AccessInstructions:
     Description: How to access VSCode Server
     Value: !Sub |
       1. Primary Access (ONLY): https://${CloudFrontDistribution.DomainName}
-      2. Direct ALB Access: BLOCKED (403 Forbidden)
+      2. Direct ALB Access: NOT POSSIBLE (internal ALB in private subnets, no public IP)
       3. Direct EC2 (SSM): aws ssm start-session --target ${VSCodeServer}
-      4. Password: Use the password provided during stack creation
+      4. Password: run the command in the PasswordCommand output (stored in Secrets Manager)

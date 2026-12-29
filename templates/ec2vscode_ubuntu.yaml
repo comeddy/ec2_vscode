@@ -1,170 +1,386 @@
 AWSTemplateFormatVersion: '2010-09-09'
-Description: Deploy an EC2 instance with VS Code Server using Amazon Linux 2, Amazon Linux 2023, or Ubuntu 22.04 LTS
+Description: 'Single EC2 VSCode Server (Ubuntu 24.04 LTS) - CloudFront -> VPC Origin -> Private EC2. No public IP, no ALB, no inbound path from the internet.'
+
+# =============================================================================
+# 구조 / Architecture
+#   User --HTTPS--> CloudFront --VPC Origin--> EC2 (private subnet, HTTP:8888)
+#
+# 보안 설계 / Security design
+#   - EC2는 Private Subnet에 있고 퍼블릭 IP가 없습니다.
+#   - Security Group 인바운드는 CloudFront origin-facing Prefix List의 TCP 8888뿐입니다.
+#     SSH(22)는 열지 않습니다. 셸 접속은 SSM Session Manager를 사용합니다.
+#   - code-server는 비밀번호 인증을 사용합니다. 비밀번호는 Secrets Manager가 생성하며
+#     템플릿, 스택 파라미터, UserData, 로그 어디에도 나타나지 않습니다.
+#   - EC2 역할은 AmazonSSMManagedInstanceCore와 해당 비밀 1개 읽기 권한만 가집니다.
+#   - IMDSv2 필수, EBS 암호화.
+#
+# 전제 조건 / Prerequisites
+#   - VPC에 Internet Gateway가 연결되어 있어야 합니다 (CloudFront VPC 오리진 요구사항).
+#   - PrivateSubnetId는 NAT 경로가 있는 Private Subnet이어야 합니다 (패키지 설치용 아웃바운드).
+#   - 일부 AZ는 VPC 오리진을 지원하지 않습니다 (예: use1-az3, apne1-az3).
+#
+# 배포 예 / Deploy
+#   CF_PL=$(aws ec2 describe-managed-prefix-lists \
+#     --query "PrefixLists[?PrefixListName=='com.amazonaws.global.cloudfront.origin-facing'].PrefixListId" \
+#     --output text --region <Region>)
+#   aws cloudformation deploy --stack-name vscode-single \
+#     --template-file templates/ec2vscode_ubuntu.yaml --capabilities CAPABILITY_IAM \
+#     --parameter-overrides VpcId=<vpc-id> PrivateSubnetId=<subnet-id> CloudFrontPrefixListId="$CF_PL" \
+#     --region <Region>
+#
+#   ARM64(Graviton)로 배포하려면 InstanceType과 AmiId를 함께 바꿉니다:
+#     InstanceType=t4g.xlarge AmiId=/aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id
+# =============================================================================
+
+Metadata:
+  "AWS::CloudFormation::Interface":
+    ParameterGroups:
+      - Label:
+          default: "Network (existing VPC)"
+        Parameters:
+          - VpcId
+          - PrivateSubnetId
+          - CloudFrontPrefixListId
+      - Label:
+          default: "Instance"
+        Parameters:
+          - InstanceType
+          - VolumeSize
+          - AmiId
 
 Parameters:
-  AMIType:
-    Description: Select the operating system for the EC2 instance
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+    Description: "Existing VPC ID. An internet gateway must be attached to this VPC (CloudFront VPC origin prerequisite; traffic is not routed through it)."
+
+  PrivateSubnetId:
+    Type: AWS::EC2::Subnet::Id
+    Description: "Private subnet for the EC2 instance. Needs a NAT route for package installs. Do not use a public subnet."
+
+  CloudFrontPrefixListId:
     Type: String
-    AllowedValues:
-      - AmazonLinux2
-      - AmazonLinux2023
-      - Ubuntu2204
-    Default: Ubuntu2204
+    AllowedPattern: '^pl-[0-9a-f]+$'
+    Description: CloudFront origin-facing managed prefix list ID (com.amazonaws.global.cloudfront.origin-facing). Only source allowed into the instance.
 
   InstanceType:
-    Description: EC2 instance type
     Type: String
-    Default: t3.medium
+    Default: t3.xlarge
+    Description: "EC2 instance type. Its architecture must match AmiId (default AMI is x86_64)."
 
-  DefaultVPCId:
-    Type: AWS::EC2::VPC::Id
-    Description: Default VPC ID
+  VolumeSize:
+    Type: Number
+    Default: 30
+    MinValue: 20
+    MaxValue: 500
+    Description: "Root volume size in GiB (gp3, encrypted)"
 
-  PublicSubnetId:
-    Type: AWS::EC2::Subnet::Id
-    Description: A public subnet in the default VPC
+  AmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
+    Description: "SSM parameter path of the Ubuntu 24.04 LTS AMI"
 
-  AmazonLinux2AmiId:
-    Type: "AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>"
-    Default: "/aws/service/ami-amazon-linux-latest/amzn2-ami-hvm-x86_64-gp2"
-
-  AmazonLinux2023AmiId:
-    Type: "AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>"
-    Default: "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-6.1-x86_64"
-
-  UbuntuAmiId:
-    Type: "AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>"
-    Default: "/aws/service/canonical/ubuntu/server/22.04/stable/current/amd64/hvm/ebs-gp2/ami-id"
+  CreateBpaExclusion:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: >-
+      Create VPC Block Public Access (BPA) exclusions (allow-bidirectional) on PrivateSubnetId (an existing subnet, so off by default).
+      CloudFront cannot create a VPC origin in a subnet where BPA is in effect.
+      Set to "false" if the account does not use BPA or the exclusions already exist.
 
 Conditions:
-  UseAmazonLinux2: !Equals [!Ref AMIType, AmazonLinux2]
-  UseAmazonLinux2023: !Equals [!Ref AMIType, AmazonLinux2023]
-  UseUbuntu2204: !Equals [!Ref AMIType, Ubuntu2204]
+  ShouldCreateBpaExclusion: !Equals [!Ref CreateBpaExclusion, "true"]
 
 Resources:
+  # code-server password: generated here, read by the instance at boot.
+  # Retrieve it with the command in the PasswordCommand output.
+  VSCodePasswordSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: !Sub 'code-server password for stack ${AWS::StackName}'
+      GenerateSecretString:
+        PasswordLength: 24
+        ExcludePunctuation: true
+
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore'
+      Policies:
+        - PolicyName: ReadVSCodePassword
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref VSCodePasswordSecret
+
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles:
+        - !Ref InstanceRole
+
+  # Only CloudFront (through the VPC origin ENIs) may reach code-server.
+  # No SSH rule, no 0.0.0.0/0 rule, no VPC CIDR rule.
   InstanceSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
-      GroupDescription: Allow SSH and VS Code ports
-      VpcId: !Ref DefaultVPCId
+      GroupDescription: "VSCode EC2 - HTTP 8888 from CloudFront VPC origin only"
+      VpcId: !Ref VpcId
       SecurityGroupIngress:
-        - IpProtocol: tcp
-          FromPort: 22
-          ToPort: 22
-          CidrIp: 0.0.0.0/0
         - IpProtocol: tcp
           FromPort: 8888
           ToPort: 8888
-          CidrIp: 0.0.0.0/0
+          SourcePrefixListId: !Ref CloudFrontPrefixListId
+          Description: "code-server from CloudFront VPC origin (origin-facing prefix list) only"
+      Tags:
+        - Key: Name
+          Value: !Sub '${AWS::StackName}-VSCode-SG'
 
-  EC2Instance:
+  VSCodeServer:
     Type: AWS::EC2::Instance
     Properties:
       InstanceType: !Ref InstanceType
-      ImageId: !If
-        - UseAmazonLinux2
-        - !Ref AmazonLinux2AmiId
-        - !If
-            - UseAmazonLinux2023
-            - !Ref AmazonLinux2023AmiId
-            - !Ref UbuntuAmiId
-      IamInstanceProfile: !Ref InstanceProfileSSM
+      ImageId: !Ref AmiId
+      IamInstanceProfile: !Ref InstanceProfile
       NetworkInterfaces:
-        - AssociatePublicIpAddress: true
-          SubnetId: !Ref PublicSubnetId
-          DeviceIndex: 0
+        - DeviceIndex: "0"
+          SubnetId: !Ref PrivateSubnetId
+          AssociatePublicIpAddress: false
           GroupSet:
             - !Ref InstanceSecurityGroup
+      MetadataOptions:
+        HttpEndpoint: enabled
+        HttpTokens: required
+        HttpPutResponseHopLimit: 1
       BlockDeviceMappings:
-        - DeviceName: /dev/xvda
+        - DeviceName: /dev/sda1
           Ebs:
-            VolumeSize: 20
+            VolumeSize: !Ref VolumeSize
             VolumeType: gp3
+            Encrypted: true
+            DeleteOnTermination: true
       UserData:
         Fn::Base64: !Sub |
           #!/bin/bash
-          set -e
-          OS=$(uname -a)
+          # Do not add "set -x": this script handles the code-server password.
+          set -euo pipefail
+          exec > >(tee -a /var/log/user-data.log) 2>&1
+          echo "user-data start: $(date)"
 
-          if grep -qi amazon /etc/os-release; then
-            yum update -y || dnf update -y
-            yum install -y git jq curl wget unzip
-            yum groupinstall -y "Development Tools" || true
-            curl -sL https://rpm.nodesource.com/setup_14.x | bash -
-            yum install -y nodejs
-            curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip"
-            unzip awscliv2.zip && sudo ./aws/install
-            yum install -y https://s3.amazonaws.com/session-manager-downloads/plugin/latest/linux_64bit/session-manager-plugin.rpm || true
-            USERNAME=ec2-user
-          else
-            apt-get update && apt-get upgrade -y
-            apt-get install -y git jq curl wget unzip build-essential
-            curl -fsSL https://deb.nodesource.com/setup_lts.x | bash -
-            apt-get install -y nodejs
-            curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip"
-            unzip awscliv2.zip && sudo ./aws/install
-            curl "https://s3.amazonaws.com/session-manager-downloads/plugin/latest/ubuntu_64bit/session-manager-plugin.deb" -o "session-manager-plugin.deb"
-            dpkg -i session-manager-plugin.deb || true
-            USERNAME=ubuntu
-          fi
-
-          # Install VS Code Server
-          wget https://github.com/coder/code-server/releases/download/v4.126.0/code-server-4.126.0-linux-amd64.tar.gz
-          tar -xzf code-server-4.126.0-linux-amd64.tar.gz
-          mv code-server-4.126.0-linux-amd64 /usr/local/lib/code-server
-          ln -s /usr/local/lib/code-server/bin/code-server /usr/local/bin/code-server
-
-          mkdir -p /home/$USERNAME/.config/code-server
-          cat <<EOF > /home/$USERNAME/.config/code-server/config.yaml
-          bind-addr: 0.0.0.0:8888
-          auth: none
-          cert: false
-          EOF
-          chown -R $USERNAME:$USERNAME /home/$USERNAME/.config
-
-          cat <<EOF > /etc/systemd/system/code-server.service
+          # Resume support: account patch automation can reboot a new instance while
+          # this script is still running, and cloud-init runs user data only once.
+          # A oneshot unit re-runs the script on later boots until the marker file
+          # exists, so every step below must be safe to repeat.
+          SETUP_DONE=/var/lib/vscode-setup.done
+          SETUP_SCRIPT=/usr/local/sbin/vscode-setup.sh
+          if [ -f "$SETUP_DONE" ]; then echo "setup already complete"; exit 0; fi
+          if [ "$0" != "$SETUP_SCRIPT" ]; then install -m 700 "$0" "$SETUP_SCRIPT"; fi
+          cat > /etc/systemd/system/vscode-setup-resume.service <<EOF
           [Unit]
-          Description=VS Code Server
-          After=network.target
+          Description=Resume VSCode server setup after an interrupted first boot
+          After=network-online.target cloud-final.service
+          Wants=network-online.target
+          ConditionPathExists=!$SETUP_DONE
 
           [Service]
-          Type=simple
-          User=$USERNAME
-          ExecStart=/usr/local/bin/code-server --config /home/$USERNAME/.config/code-server/config.yaml
-          Restart=always
+          Type=oneshot
+          ExecStart=/bin/bash $SETUP_SCRIPT
 
           [Install]
           WantedBy=multi-user.target
           EOF
+          systemctl daemon-reload
+          systemctl enable vscode-setup-resume.service
 
+          # Base packages
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get upgrade -y
+          apt-get install -y git jq curl wget unzip tar gzip build-essential
+
+          # AWS CLI v2 (needed to read the password secret)
+          if [ "$(uname -m)" = "aarch64" ]; then AWSCLI_ARCH=aarch64; else AWSCLI_ARCH=x86_64; fi
+          curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-$AWSCLI_ARCH.zip" -o /tmp/awscliv2.zip
+          rm -rf /tmp/aws
+          unzip -qo /tmp/awscliv2.zip -d /tmp
+          /tmp/aws/install --update
+          rm -rf /tmp/aws /tmp/awscliv2.zip
+
+          # Node.js 20
+          curl -fsSL https://deb.nodesource.com/setup_20.x | bash - || echo "[WARN] NodeSource setup failed"
+          apt-get install -y nodejs || echo "[WARN] nodejs install failed"
+          # code-server
+          if [ "$(uname -m)" = "aarch64" ]; then CS_ARCH=arm64; else CS_ARCH=amd64; fi
+          CS_VERSION=4.126.0
+          CS_PKG="code-server-$CS_VERSION-linux-$CS_ARCH"
+          cd /tmp
+          rm -rf "$CS_PKG" "$CS_PKG.tar.gz"
+          wget -q "https://github.com/coder/code-server/releases/download/v$CS_VERSION/$CS_PKG.tar.gz"
+          tar -xzf "$CS_PKG.tar.gz"
+          rm -rf /usr/local/lib/code-server
+          mv "$CS_PKG" /usr/local/lib/code-server
+          ln -sf /usr/local/lib/code-server/bin/code-server /usr/local/bin/code-server
+          rm -f "$CS_PKG.tar.gz"
+
+          # Password: generated by Secrets Manager and read with the instance role.
+          # It is never written to the template, stack parameters, UserData or this log.
+          VSCODE_PASSWORD=$(aws secretsmanager get-secret-value \
+            --secret-id "${VSCodePasswordSecret}" --region "${AWS::Region}" \
+            --query SecretString --output text)
+          install -d -m 700 -o ubuntu -g ubuntu /home/ubuntu/.config /home/ubuntu/.config/code-server
+          (
+            umask 077
+            cat > /home/ubuntu/.config/code-server/config.yaml <<EOF
+          bind-addr: 0.0.0.0:8888
+          auth: password
+          password: "$VSCODE_PASSWORD"
+          cert: false
+          EOF
+          )
+          unset VSCODE_PASSWORD
+          chown ubuntu:ubuntu /home/ubuntu/.config/code-server/config.yaml
+
+          cat > /etc/systemd/system/code-server.service <<EOF
+          [Unit]
+          Description=code-server
+          After=network.target
+
+          [Service]
+          Type=simple
+          User=ubuntu
+          WorkingDirectory=/home/ubuntu
+          ExecStart=/usr/local/bin/code-server --config /home/ubuntu/.config/code-server/config.yaml
+          Restart=always
+          RestartSec=10
+
+          [Install]
+          WantedBy=multi-user.target
+          EOF
           systemctl daemon-reload
           systemctl enable code-server
           systemctl start code-server
 
-  InstanceProfileSSM:
-    Type: AWS::IAM::InstanceProfile
-    Properties:
-      Path: "/"
-      Roles:
-        - Ref: ServerRoleSSM
+          # Claude Code CLI (optional; see claude-code-setup/ for configuration)
+          npm install -g @anthropic-ai/claude-code || echo "[WARN] Claude Code CLI install failed"
 
-  ServerRoleSSM:
-    Type: AWS::IAM::Role
+          # Setup finished: stop re-running on boot.
+          touch "$SETUP_DONE"
+          systemctl disable vscode-setup-resume.service || true
+          echo "user-data done: $(date)"
+      Tags:
+        - Key: Name
+          Value: !Sub '${AWS::StackName}-VSCode-Server'
+
+  # CloudFront VPC origin -> EC2 instance
+  # CloudFront creates service-managed ENIs in the instance's private subnet
+  # (security group "CloudFront-VPCOrigins-Service-SG"). Creation can take up to 15 min.
+  # VPC Block Public Access: CloudFront cannot place VPC origin ENIs in a subnet
+  # where BPA is in effect, so the origin subnets need an exclusion.
+  # The subnets stay private (no route to the internet gateway).
+  BpaExclusionPrivateSubnet:
+    Type: AWS::EC2::VPCBlockPublicAccessExclusion
+    Condition: ShouldCreateBpaExclusion
     Properties:
-      AssumeRolePolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Effect: Allow
-            Principal:
-              Service:
-                - ec2.amazonaws.com
-            Action: "sts:AssumeRole"
-      ManagedPolicyArns:
-        - "arn:aws:iam::aws:policy/service-role/AmazonEC2RoleforSSM"
-        - "arn:aws:iam::aws:policy/AdministratorAccess"
-      Path: "/"
+      InternetGatewayExclusionMode: allow-bidirectional
+      SubnetId: !Ref PrivateSubnetId
+      Tags:
+        - Key: Name
+          Value: !Sub '${AWS::StackName}-vpc-origin-bpa-exclusion'
+        - Key: Purpose
+          Value: CloudFront VPC origin
+
+  CloudFrontVpcOrigin:
+    Type: AWS::CloudFront::VpcOrigin
+    Properties:
+      VpcOriginEndpointConfig:
+        Name: !Sub '${AWS::StackName}-ec2'
+        Arn: !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${VSCodeServer}'
+        HTTPPort: 8888
+        HTTPSPort: 443
+        OriginProtocolPolicy: http-only
+        OriginSSLProtocols:
+          - TLSv1.2
+      Tags:
+        # Fn::If + Ref makes the origin wait for the exclusion only when it is created
+        - Key: BpaExclusionPrivateSubnet
+          Value: !If [ShouldCreateBpaExclusion, !Ref BpaExclusionPrivateSubnet, "not-created-by-this-stack"]
+        - Key: Name
+          Value: !Sub '${AWS::StackName}-VpcOrigin'
+
+  # CloudFront Distribution (the single public entry point)
+  CloudFrontDistribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: !Sub "VSCode Server (single EC2) for ${AWS::StackName}"
+        HttpVersion: http2and3
+        Origins:
+          - Id: PrivateEC2Origin
+            DomainName: !GetAtt VSCodeServer.PrivateDnsName
+            VpcOriginConfig:
+              VpcOriginId: !GetAtt CloudFrontVpcOrigin.Id
+              OriginReadTimeout: 60
+              OriginKeepaliveTimeout: 5
+        DefaultCacheBehavior:
+          TargetOriginId: PrivateEC2Origin
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods:
+            - GET
+            - HEAD
+            - OPTIONS
+            - PUT
+            - POST
+            - PATCH
+            - DELETE
+          CachedMethods:
+            - GET
+            - HEAD
+          Compress: true
+          # AWS managed policies: CachingDisabled / AllViewer
+          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+          OriginRequestPolicyId: 216adef6-5c7f-47e4-b989-5492eafa07d3
+        PriceClass: PriceClass_All
+        ViewerCertificate:
+          CloudFrontDefaultCertificate: true
+        Restrictions:
+          GeoRestriction:
+            RestrictionType: none
+      Tags:
+        - Key: Name
+          Value: !Sub '${AWS::StackName}-CloudFront'
 
 Outputs:
-  InstancePublicIp:
-    Description: Public IP of the EC2 instance
-    Value: !GetAtt EC2Instance.PublicIp
+  CloudFrontURL:
+    Description: CloudFront Distribution URL (the only way to reach VSCode)
+    Value: !Sub "https://${CloudFrontDistribution.DomainName}"
+
+  PasswordCommand:
+    Description: Command that prints the code-server password (requires secretsmanager:GetSecretValue)
+    Value: !Sub "aws secretsmanager get-secret-value --secret-id ${VSCodePasswordSecret} --query SecretString --output text --region ${AWS::Region}"
+
+  VSCodeServerInstanceId:
+    Description: VSCode Server EC2 Instance ID
+    Value: !Ref VSCodeServer
+
+  SSMAccess:
+    Description: Shell access (no SSH port is open)
+    Value: !Sub "aws ssm start-session --target ${VSCodeServer} --region ${AWS::Region}"
+
+  VpcOriginId:
+    Description: CloudFront VPC origin ID
+    Value: !GetAtt CloudFrontVpcOrigin.Id
+
+  Architecture:
+    Description: Network Architecture
+    Value: "CloudFront (HTTPS) -> VPC Origin -> EC2 in private subnet (HTTP:8888, CloudFront prefix list only, no public IP)"

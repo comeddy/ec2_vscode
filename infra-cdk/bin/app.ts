@@ -12,7 +12,7 @@ const env = {
 
 new VscodeStack(app, 'VscodeServerStack', {
   env,
-  description: 'Secure VSCode Server - CloudFront, ALB, Private EC2 with Claude Code',
+  description: 'Secure VSCode Server - CloudFront VPC Origin, Internal ALB, Private EC2 with Claude Code',
 });
 
 app.synth();
