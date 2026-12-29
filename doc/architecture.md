@@ -69,7 +69,7 @@ CDK 배포 시 EC2 인스턴스에 다음 IAM Role이 생성됩니다.
 
 | 항목 | 값 |
 |------|-----|
-| Role 이름 | `<스택 이름>-<리전>-VSCode-Role` (예: `VscodeServerStack-us-west-2-VSCode-Role`). 이전 버전으로 배포한 스택은 `VscodeServerStack-VSCode-Role` |
+| Role 이름 | `<스택 이름>-<리전>-VSCode-Role` (예: `VscodeServerStack-us-west-2-VSCode-Role`). 이전 버전으로 배포한 스택은 `<스택 이름>-VSCode-Role` |
 | 사용 주체 | EC2 인스턴스 (VSCode Server) |
 
 <strong>연결된 정책:</strong>
@@ -83,8 +83,15 @@ CDK 배포 시 EC2 인스턴스에 다음 IAM Role이 생성됩니다.
 <strong>AdministratorAccess 추가 (전체 권한):</strong>
 
 ```bash
+export STACK_NAME=VscodeServerStack   # 배포할 때 쓴 스택 이름
+export REGION=ap-northeast-2          # 배포한 리전
+
+# 스택이 만든 Role 이름 조회
+ROLE_NAME=$(aws cloudformation describe-stack-resources --stack-name "$STACK_NAME" --region "$REGION" \
+  --query "StackResources[?ends_with(PhysicalResourceId, '-VSCode-Role')].PhysicalResourceId" --output text)
+
 aws iam attach-role-policy \
-  --role-name "VscodeServerStack-${REGION}-VSCode-Role" \
+  --role-name "$ROLE_NAME" \
   --policy-arn arn:aws:iam::aws:policy/AdministratorAccess
 ```
 

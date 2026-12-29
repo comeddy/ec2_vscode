@@ -45,7 +45,16 @@
 ### 이미 배포한 스택을 업데이트할 때
 
 - <strong>리소스 교체</strong>: ALB, 대상 그룹, 리스너가 새로 만들어지고 CloudFront 오리진이 바뀝니다. 스택 밖에서 손으로 바꾼 설정(대체 도메인, 인증서, 추가 리스너 규칙 등)은 사라질 수 있습니다. 먼저 `cdk diff`로 확인하세요.
-- <strong>IAM Role 이름</strong>: 새 스택의 Role 이름에는 리전이 들어갑니다. `deploy_vscode.sh`는 이미 배포한 스택의 Role 이름을 찾아 그대로 유지합니다. `cdk diff`나 `cdk deploy`를 직접 실행할 때는 `ROLE_NAME=VscodeServerStack-VSCode-Role`처럼 기존 이름을 지정하세요. 지정하지 않으면 Role이 교체되어 직접 붙인 정책이 사라집니다.
+- <strong>IAM Role 이름</strong>: 새 스택의 Role 이름에는 리전이 들어갑니다. `deploy_vscode.sh`는 이미 배포한 스택의 Role 이름을 찾아 그대로 유지합니다. `cdk diff`나 `cdk deploy`를 직접 실행할 때는 아래처럼 기존 이름을 찾아 `ROLE_NAME`으로 지정하세요. 지정하지 않으면 Role이 교체되어 직접 붙인 정책이 사라집니다.
+
+  ```bash
+  export STACK_NAME=VscodeServerStack   # 배포할 때 쓴 스택 이름
+  export REGION=ap-northeast-2          # 배포한 리전
+  export ROLE_NAME=$(aws cloudformation describe-stack-resources --stack-name "$STACK_NAME" --region "$REGION" \
+    --query "StackResources[?ends_with(PhysicalResourceId, '-VSCode-Role')].PhysicalResourceId" --output text)
+  echo "$ROLE_NAME"                     # 비어 있으면 진행하지 마세요
+  ```
+
 - <strong>비밀번호</strong>: 실행 중인 code-server는 예전 비밀번호를 그대로 씁니다. 설치 스크립트가 인스턴스의 첫 부팅 때만 비밀번호를 읽기 때문입니다.
   - 그래서 `PasswordCommand`가 보여 주는 값과 실제 비밀번호가 다릅니다.
   - 맞추려면 인스턴스를 교체하거나 `~/.config/code-server/config.yaml`을 직접 고칩니다.
@@ -56,34 +65,35 @@
 다른 리전으로 변경할 때는 해당 리전의 `AvailabilityZoneA` / `AvailabilityZoneB`도 함께 지정합니다.
 
 ```bash
-# 배포와 Prefix List 조회에 같은 리전 사용 (Prefix List는 내부 ALB Security Group의 유일한 인바운드 소스)
-DEPLOY_REGION="ap-northeast-2"
+# 스택 이름과 리전. CDK로 배포한 스택과 다른 이름을 쓰세요 (같으면 그 스택을 덮어씁니다)
+export STACK_NAME=mgmt-vpc
+export REGION=ap-northeast-2
 
-# CloudFront Prefix List ID 조회
+# CloudFront Prefix List ID 조회 (내부 ALB Security Group의 유일한 인바운드 소스)
 CF_PREFIX_LIST_ID=$(aws ec2 describe-managed-prefix-lists \
   --query "PrefixLists[?PrefixListName=='com.amazonaws.global.cloudfront.origin-facing'].PrefixListId" \
-  --output text --region "$DEPLOY_REGION")
+  --output text --region "$REGION")
 
 # 스택 배포
 aws cloudformation deploy \
-  --stack-name mgmt-vpc \
+  --stack-name "$STACK_NAME" \
   --template-file vscode_server_secure.yaml \
   --capabilities CAPABILITY_NAMED_IAM \
   --parameter-overrides \
     CloudFrontPrefixListId="$CF_PREFIX_LIST_ID" \
-  --region "$DEPLOY_REGION"
+  --region "$REGION"
 
 # CloudFront URL 확인
 aws cloudformation describe-stacks \
-  --stack-name mgmt-vpc \
+  --stack-name "$STACK_NAME" \
   --query "Stacks[0].Outputs[?OutputKey=='CloudFrontURL'].OutputValue" \
-  --output text --region "$DEPLOY_REGION"
+  --output text --region "$REGION"
 
 # 비밀번호 조회 명령 확인 (출력된 명령을 실행하면 비밀번호가 나옵니다)
 aws cloudformation describe-stacks \
-  --stack-name mgmt-vpc \
+  --stack-name "$STACK_NAME" \
   --query "Stacks[0].Outputs[?OutputKey=='PasswordCommand'].OutputValue" \
-  --output text --region "$DEPLOY_REGION"
+  --output text --region "$REGION"
 ```
 
 ### 대체 템플릿
@@ -98,11 +108,13 @@ aws cloudformation describe-stacks \
 
 ```bash
 # 예: 기존 VPC의 Private Subnet에 단일 인스턴스 배포
-# DEPLOY_REGION과 CF_PREFIX_LIST_ID는 위 예시에서 설정한 값을 씁니다
+# REGION과 CF_PREFIX_LIST_ID는 위 예시에서 설정한 값을 씁니다. 스택 이름은 새로 정합니다
+export STACK_NAME=my-vscode-single
+
 aws cloudformation deploy \
-  --region "$DEPLOY_REGION" \
+  --region "$REGION" \
   --template-file templates/ec2vscode.yaml \
-  --stack-name my-vscode-single \
+  --stack-name "$STACK_NAME" \
   --parameter-overrides \
     VpcId="vpc-xxxxxxxx" \
     PrivateSubnetId="subnet-xxxxxxxx" \
@@ -110,9 +122,9 @@ aws cloudformation deploy \
   --capabilities CAPABILITY_IAM
 
 # 비밀번호 조회 (스택 출력 PasswordCommand와 동일)
-aws secretsmanager get-secret-value --region "$DEPLOY_REGION" \
-  --secret-id "$(aws cloudformation describe-stack-resource --region "$DEPLOY_REGION" \
-      --stack-name my-vscode-single --logical-resource-id VSCodePasswordSecret \
+aws secretsmanager get-secret-value --region "$REGION" \
+  --secret-id "$(aws cloudformation describe-stack-resource --region "$REGION" \
+      --stack-name "$STACK_NAME" --logical-resource-id VSCodePasswordSecret \
       --query 'StackResourceDetail.PhysicalResourceId' --output text)" \
   --query SecretString --output text
 ```
@@ -169,10 +181,10 @@ aws cloudformation delete-stack --stack-name "$STACK_NAME" --region "$REGION"
 ```
 
 ```bash
-# 방법 2: CDK CLI (STACK_NAME 환경변수로 대상 스택을 정합니다. 명령의 VscodeServerStack은 바꾸지 않습니다)
+# 방법 2: CDK CLI (삭제할 스택은 STACK_NAME 환경변수로 정해집니다. 이 앱의 스택은 하나뿐입니다)
 cd ~/ec2_vscode/infra-cdk
 npm install
-AWS_REGION="$REGION" npx cdk destroy VscodeServerStack --region "$REGION" --force
+AWS_REGION="$REGION" npx cdk destroy --all --region "$REGION" --force
 ```
 
 > CloudFront 배포와 VPC 오리진이 포함되어 있어 삭제에 10~15분 이상 걸릴 수 있습니다.
@@ -200,5 +212,7 @@ aws cloudformation delete-stack --stack-name CDKToolkit --region "$REGION"
 ### CloudFormation 직접 배포 삭제
 
 ```bash
-aws cloudformation delete-stack --stack-name mgmt-vpc --region ap-northeast-2
+export STACK_NAME=mgmt-vpc     # 배포할 때 쓴 스택 이름 (대체 템플릿 예시는 my-vscode-single)
+export REGION=ap-northeast-2   # 배포한 리전
+aws cloudformation delete-stack --stack-name "$STACK_NAME" --region "$REGION"
 ```
