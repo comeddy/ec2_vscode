@@ -19,10 +19,9 @@ GPT-6 Astra의 OpenAI 직접 접속 및 Amazon Bedrock 연결 절차는 [GPT-6 A
 |----------|------------------|
 | `03-update-codex.sh` | Codex CLI 설치/업데이트 |
 | `01-setup-env.sh` | API 키, Base URL, 선택한 모델 문자열을 `~/.bashrc`에 저장. 로그인 및 Codex 프로필 설정은 별도 |
-| `02-setup-mcp-servers.sh` | `~/.codex/mcp.json` 생성. 현재 Codex 설정으로는 자동 적용되지 않음 |
+| `02-setup-mcp-servers.sh` | AWS MCP 서버 3개를 `~/.codex/config.toml`에 등록 |
 
 현재 Codex의 모델과 MCP 설정은 `~/.codex/config.toml` 또는 프로필 파일에서 관리합니다.
-MCP 서버를 등록하려면 아래의 `codex mcp add` 명령을 사용합니다.
 
 ---
 
@@ -58,9 +57,15 @@ CODEX_DEFAULT_MODEL     # 스크립트가 기록하는 모델 문자열
 
 ## MCP 서버 설정
 
-`02-setup-mcp-servers.sh`는 JSON 파일을 생성합니다.
-현재 Codex가 읽는 MCP 설정은 `config.toml`의 `[mcp_servers.<이름>]`입니다.
-기존 JSON 파일이 있다면 내용을 확인하고 필요한 서버를 아래 명령으로 등록합니다.
+```bash
+bash codex-cli-setup/02-setup-mcp-servers.sh
+codex mcp list
+```
+
+이미 등록된 서버는 건너뛰고, 기존 `config.toml`은 백업합니다.
+이전 버전 스크립트가 만든 `~/.codex/mcp.json`은 Codex가 읽지 않으므로 지워도 됩니다.
+
+스크립트 없이 직접 등록하려면 아래 명령을 사용합니다.
 
 ```bash
 codex mcp add awslabs-terraform-mcp-server \

@@ -1,8 +1,9 @@
 #!/bin/bash
 ###############################################################################
-# Codex CLI - AWS MCP 서버 설정 스크립트
+# Codex CLI - AWS MCP 서버 등록 스크립트
 #
-# ~/.codex/mcp.json 에 MCP 서버를 등록합니다.
+# `codex mcp add` 명령으로 ~/.codex/config.toml 에 MCP 서버를 등록합니다.
+# 이미 등록된 서버는 건너뛰므로 여러 번 실행해도 됩니다.
 #
 # [MCP 서버]
 #   awslabs-terraform-mcp-server      : Terraform/Terragrunt AWS 인프라 개발
@@ -23,8 +24,7 @@ ok()    { echo -e "${GREEN}[ OK ]${NC} $*"; }
 warn()  { echo -e "${YELLOW}[WARN]${NC} $*"; }
 fail()  { echo -e "${RED}[FAIL]${NC} $*"; exit 1; }
 
-MCP_DIR="$HOME/.codex"
-MCP_FILE="$MCP_DIR/mcp.json"
+CONFIG_FILE="$HOME/.codex/config.toml"
 
 ###############################################################################
 # 1. 사전 요구사항 확인
@@ -32,12 +32,13 @@ MCP_FILE="$MCP_DIR/mcp.json"
 info "=== 사전 요구사항 확인 ==="
 
 if command -v codex >/dev/null 2>&1; then
-    ok "codex CLI: $(codex --version 2>&1 | head -1)"
+    ok "codex CLI: $(codex --version 2>/dev/null | tail -1)"
 else
-    warn "codex CLI가 설치되어 있지 않습니다. 03-update-codex.sh로 설치하세요."
+    fail "codex CLI가 설치되어 있지 않습니다. 03-update-codex.sh로 먼저 설치하세요."
 fi
 
 if command -v uvx >/dev/null 2>&1; then
+    UVX_PATH=$(command -v uvx)
     ok "uvx: $(uvx --version 2>&1 | head -1)"
 else
     fail "uvx가 설치되어 있지 않습니다. 설치: curl -LsSf https://astral.sh/uv/install.sh | sh"
@@ -54,110 +55,48 @@ echo ""
 ###############################################################################
 # 2. 기존 설정 백업
 ###############################################################################
-info "=== MCP 설정 파일 준비 ==="
-
-mkdir -p "$MCP_DIR"
-
-if [ -f "$MCP_FILE" ]; then
-    BACKUP_FILE="${MCP_FILE}.backup.$(date +%Y%m%d_%H%M%S)"
-    cp "$MCP_FILE" "$BACKUP_FILE"
+if [ -f "$CONFIG_FILE" ]; then
+    BACKUP_FILE="${CONFIG_FILE}.backup.$(date +%Y%m%d_%H%M%S)"
+    cp -p "$CONFIG_FILE" "$BACKUP_FILE"
     ok "기존 설정 백업: $BACKUP_FILE"
+    echo ""
 fi
 
-echo ""
-
 ###############################################################################
-# 3. MCP 서버 설정 생성
+# 3. MCP 서버 등록
 ###############################################################################
-info "=== MCP 서버 설정 생성 ==="
+info "=== MCP 서버 등록 ==="
 
-# 기존 파일이 있으면 읽기, 없으면 빈 구조 생성
-if [ -f "$MCP_FILE" ] && [ -s "$MCP_FILE" ]; then
-    EXISTING=$(cat "$MCP_FILE")
-else
-    EXISTING='{"mcpServers":{}}'
-fi
+# 사용법: add_server <이름> <패키지> <KEY=VALUE>...
+add_server() {
+    local name="$1" package="$2" pair
+    shift 2
 
-# uvx 경로 확인
-UVX_PATH=$(which uvx 2>/dev/null || echo "$HOME/.local/bin/uvx")
+    if codex mcp get "$name" >/dev/null 2>&1; then
+        ok "$name (이미 등록됨)"
+        return
+    fi
 
-# MCP 서버 3개 추가
-NEW_SERVERS=$(cat <<JSONEOF
-{
-  "mcpServers": {
-    "awslabs-terraform-mcp-server": {
-      "command": "${UVX_PATH}",
-      "args": ["awslabs.terraform-mcp-server@latest"],
-      "env": {
-        "FASTMCP_LOG_LEVEL": "ERROR"
-      },
-      "disabled": false,
-      "_description": "Terraform/Terragrunt AWS 인프라 개발"
-    },
-    "awslabs-core-mcp-server": {
-      "command": "${UVX_PATH}",
-      "args": ["awslabs.core-mcp-server@latest"],
-      "env": {
-        "FASTMCP_LOG_LEVEL": "ERROR",
-        "aws-foundation": "true",
-        "solutions-architect": "true"
-      },
-      "disabled": false,
-      "_description": "AWS API, Cost Explorer, 다이어그램, 가격 분석"
-    },
-    "bedrock-agentcore-mcp-server": {
-      "command": "${UVX_PATH}",
-      "args": ["awslabs.amazon-bedrock-agentcore-mcp-server@latest"],
-      "env": {
-        "FASTMCP_LOG_LEVEL": "ERROR"
-      },
-      "disabled": false,
-      "_description": "Bedrock AgentCore Gateway, Memory, Runtime"
-    }
-  }
-}
-JSONEOF
-)
-
-# jq로 기존 설정과 병합
-if command -v jq >/dev/null 2>&1; then
-    echo "$EXISTING" | jq -s '.[0] * .[1]' - <(echo "$NEW_SERVERS") > "$MCP_FILE"
-    ok "MCP 서버 설정 병합 완료"
-else
-    # jq 없으면 새로 생성
-    echo "$NEW_SERVERS" > "$MCP_FILE"
-    warn "jq가 없어 새 설정으로 덮어썼습니다."
-fi
-
-echo ""
-
-###############################################################################
-# 4. 결과 출력
-###############################################################################
-info "=== 설정 결과 ==="
-echo ""
-echo "설정 파일: $MCP_FILE"
-echo ""
-
-if command -v jq >/dev/null 2>&1; then
-    echo "등록된 MCP 서버:"
-    jq -r '.mcpServers | keys[]' "$MCP_FILE" 2>/dev/null | while read -r server; do
-        disabled=$(jq -r ".mcpServers[\"$server\"].disabled // false" "$MCP_FILE")
-        desc=$(jq -r ".mcpServers[\"$server\"]._description // \"\"" "$MCP_FILE")
-        if [ "$disabled" = "true" ]; then
-            echo -e "  ${RED}[OFF]${NC} $server - $desc"
-        else
-            echo -e "  ${GREEN}[ON ]${NC} $server - $desc"
-        fi
+    local env_args=()
+    for pair in "$@"; do
+        env_args+=(--env "$pair")
     done
-else
-    cat "$MCP_FILE"
-fi
+
+    if codex mcp add "$name" "${env_args[@]}" -- "$UVX_PATH" "$package" >/dev/null; then
+        ok "$name"
+    else
+        fail "$name 등록 실패"
+    fi
+}
+
+add_server awslabs-terraform-mcp-server awslabs.terraform-mcp-server@latest \
+    FASTMCP_LOG_LEVEL=ERROR
+add_server awslabs-core-mcp-server awslabs.core-mcp-server@latest \
+    FASTMCP_LOG_LEVEL=ERROR aws-foundation=true solutions-architect=true
+add_server bedrock-agentcore-mcp-server awslabs.amazon-bedrock-agentcore-mcp-server@latest \
+    FASTMCP_LOG_LEVEL=ERROR
 
 echo ""
 ok "설정이 완료되었습니다! Codex CLI를 재시작하면 적용됩니다."
-echo ""
-echo "  [MCP 서버] 3개"
-echo "    awslabs-terraform-mcp-server      : Terraform/Terragrunt AWS 인프라 개발"
-echo "    awslabs-core-mcp-server           : AWS API, Cost Explorer, 다이어그램, 가격 분석"
-echo "    bedrock-agentcore-mcp-server      : Bedrock AgentCore Gateway, Memory, Runtime"
+echo "  설정 파일: $CONFIG_FILE"
+echo "  등록 확인: codex mcp list"

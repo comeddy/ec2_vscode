@@ -126,10 +126,15 @@ aws iam attach-role-policy \
 │
 ├── codex-cli-setup/             # OpenAI / Amazon Bedrock용 Codex CLI 설정
 │   ├── 01-setup-env.sh          #   Provider별 API 키와 환경변수 설정
-│   ├── 02-setup-mcp-servers.sh  #   mcp.json 생성 (현재 Codex에 자동 적용되지 않음)
+│   ├── 02-setup-mcp-servers.sh  #   AWS MCP 서버 등록 (config.toml)
 │   ├── 03-update-codex.sh       #   Codex CLI 설치/업데이트
-│   ├── CODEX_SETUP.md          #   현재 설정 방법 및 이전 스크립트의 제약
-│   └── ...                     #   이전 설치 스크립트
+│   └── CODEX_SETUP.md           #   상세 설정 가이드
+│
+├── gemini-cli-setup/            # Gemini CLI 설정
+│   ├── 01-setup-env.sh          #   API 키 또는 Vertex AI, 모델 설정
+│   ├── 02-setup-mcp-servers.sh  #   AWS MCP 서버 등록 (settings.json)
+│   ├── 03-update-gemini.sh      #   Gemini CLI 설치/업데이트
+│   └── GEMINI_SETUP.md          #   상세 설정 가이드
 │
 ├── kiro-cli-setup/              # VSCode Server 내 Kiro CLI 환경 설정
 │   ├── 01-setup-auth.sh          #   브라우저/디바이스 플로우 인증

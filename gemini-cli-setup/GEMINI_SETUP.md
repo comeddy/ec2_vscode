@@ -25,7 +25,7 @@ VSCode Server 내에서 Google Gemini CLI 환경을 구성하는 스크립트 �
    source ~/.bashrc             환경변수 적용
         |
         v
-02-setup-mcp-servers.sh        MCP 서버 설정 (~/.gemini/settings/mcp.json)
+02-setup-mcp-servers.sh        MCP 서버 설정 (~/.gemini/settings.json)
         |
         v
    gemini                       Gemini CLI 실행
@@ -68,7 +68,10 @@ GEMINI_MODEL            # 선택한 모델
 
 ## 02-setup-mcp-servers.sh
 
-`~/.gemini/settings/mcp.json`에 AWS MCP 서버를 등록합니다.
+`~/.gemini/settings.json`에 AWS MCP 서버를 등록합니다. 이미 등록된 서버는 건너뛰고, 기존 설정은 백업합니다.
+이전 버전 스크립트가 만든 `~/.gemini/settings/mcp.json`은 Gemini CLI가 읽지 않으므로 지워도 됩니다.
+
+> Gemini CLI는 신뢰하지 않은 폴더에서 MCP 서버를 끕니다. `gemini mcp list`에 `Disabled`로 나오면 그 폴더에서 `gemini`를 실행해 폴더를 신뢰하도록 설정하세요.
 
 **실행:**
 ```bash
@@ -85,7 +88,7 @@ bash gemini-cli-setup/02-setup-mcp-servers.sh
 
 **설정 파일:**
 ```
-~/.gemini/settings/mcp.json
+~/.gemini/settings.json
 ```
 
 ---
