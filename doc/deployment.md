@@ -153,16 +153,25 @@ aws secretsmanager get-secret-value --region "$DEPLOY_REGION" \
 
 ### CDK 배포 삭제
 
+먼저 배포할 때 쓴 스택 이름과 리전을 설정합니다. 값이 다르면 다른 스택이 삭제될 수 있으니 꼭 확인하세요.
+
 ```bash
-# 방법 1: CDK CLI
+export STACK_NAME=VscodeServerStack   # 배포할 때 쓴 스택 이름
+export REGION=ap-northeast-2          # 배포한 리전
+```
+
+그다음 두 방법 중 하나로 삭제합니다.
+
+```bash
+# 방법 1: AWS CLI
+aws cloudformation delete-stack --stack-name "$STACK_NAME" --region "$REGION"
+```
+
+```bash
+# 방법 2: CDK CLI (STACK_NAME 환경변수로 대상 스택을 정합니다. 명령의 VscodeServerStack은 바꾸지 않습니다)
 cd ~/ec2_vscode/infra-cdk
 npm install
-npx cdk destroy VscodeServerStack --region <Region> --force
-# STACK_NAME을 지정해 배포했다면 같은 값을 앞에 붙입니다. 붙이지 않으면 기본 이름의 스택이 삭제 대상이 됩니다
-# STACK_NAME=VscodeServerStack-usw2 npx cdk destroy VscodeServerStack --region <Region> --force
-
-# 방법 2: AWS CLI
-aws cloudformation delete-stack --stack-name VscodeServerStack --region <Region>
+AWS_REGION="$REGION" npx cdk destroy VscodeServerStack --region "$REGION" --force
 ```
 
 > CloudFront 배포와 VPC 오리진이 포함되어 있어 삭제에 10~15분 이상 걸릴 수 있습니다.
@@ -176,10 +185,11 @@ aws cloudformation delete-stack --stack-name VscodeServerStack --region <Region>
 # 먼저 S3 콘솔의 "비우기"로 모든 객체 버전과 삭제 마커를 제거합니다.
 # 버전 관리 버킷은 aws s3 rm --recursive만으로 완전히 비워지지 않습니다.
 # 비우기가 끝난 버킷 삭제
-aws s3api delete-bucket --bucket cdk-hnb659fds-assets-<AccountId>-<Region> --region <Region>
+ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+aws s3api delete-bucket --bucket "cdk-hnb659fds-assets-${ACCOUNT_ID}-${REGION}" --region "$REGION"
 
 # CDKToolkit 스택 삭제
-aws cloudformation delete-stack --stack-name CDKToolkit --region <Region>
+aws cloudformation delete-stack --stack-name CDKToolkit --region "$REGION"
 ```
 
 기본 bootstrap 템플릿의 S3 자산 버킷에는 `Retain`이 설정되어 있어 스택 삭제 후에도 보존됩니다.

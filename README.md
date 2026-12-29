@@ -19,6 +19,17 @@
 
 ### 2. 배포
 
+먼저 스택 이름과 리전을 정합니다. 아래의 조회와 삭제 명령도 이 값을 씁니다.
+
+```bash
+export STACK_NAME=VscodeServerStack   # 스택 이름
+export REGION=ap-northeast-2          # 배포할 리전
+```
+
+<strong>같은 계정에 이미 배포한 적이 있다면</strong> 리전이 달라도 `STACK_NAME`을 다른 이름으로 바꾸세요 (예: `VscodeServerStack-usw2`). 스택 이름으로 만드는 IAM Role 이름은 계정에서 하나만 쓸 수 있기 때문입니다. 이름은 영문자로 시작하고 영문, 숫자, 하이픈만 써서 24자 이내로 짓습니다.
+
+이제 배포합니다.
+
 ```bash
 git clone https://github.com/comeddy/ec2_vscode.git
 cd ec2_vscode
@@ -30,7 +41,7 @@ bash deploy_vscode.sh
 | 질문 | 선택 |
 |------|------|
 | 계정 | 현재 자격 증명, AWS 프로파일, Access Key 중 하나 |
-| 리전 | 서울, 도쿄, 버지니아 등 12개 |
+| 리전 | 서울, 도쿄, 버지니아 등 12개. 위에서 정한 `REGION`과 같은 리전을 고르세요 |
 | VPC | 새로 만들기 또는 기존 VPC |
 | 인스턴스 타입 | ARM64 Graviton 계열 (기본 `t4g.2xlarge`) |
 
@@ -43,10 +54,10 @@ bash deploy_vscode.sh
 1. 비밀번호 조회 명령을 실행합니다.
 2. 브라우저에서 CloudFront URL을 열고 비밀번호를 입력합니다.
 
-출력을 놓쳤다면 아래 명령으로 다시 볼 수 있습니다.
+출력을 놓쳤다면 아래 명령으로 다시 볼 수 있습니다. 새 터미널이라면 `STACK_NAME`과 `REGION`을 배포할 때와 같은 값으로 다시 설정하세요.
 
 ```bash
-aws cloudformation describe-stacks --stack-name VscodeServerStack --region <Region> \
+aws cloudformation describe-stacks --stack-name "$STACK_NAME" --region "$REGION" \
   --query "Stacks[0].Outputs[].[OutputKey,OutputValue]" --output table
 ```
 
@@ -59,16 +70,6 @@ aws cloudformation describe-stacks --stack-name VscodeServerStack --region <Regi
 | ALB 없는 구성, Ubuntu, TGW용 서브넷 | [대체 템플릿](doc/deployment.md#대체-템플릿) |
 
 기존 VPC를 쓰거나 이미 배포한 스택을 업데이트한다면 [배포 전에 알아 둘 것](doc/deployment.md#배포-전에-알아-둘-것)을 먼저 읽으세요.
-
-### 같은 계정에 하나 더 배포하기
-
-다른 리전에 배포하더라도 스택 이름을 바꿔야 합니다. 스택 이름으로 만드는 IAM Role 이름은 계정에서 하나만 쓸 수 있기 때문입니다.
-
-```bash
-STACK_NAME=VscodeServerStack-usw2 bash deploy_vscode.sh
-```
-
-이름은 영문자로 시작하고 영문, 숫자, 하이픈만 써서 24자 이내로 짓습니다. 이후 조회와 삭제 명령에도 이 이름을 씁니다.
 
 ## 배포 후 AI 도구 설정
 
@@ -105,16 +106,19 @@ Gemini CLI를 쓰려면 [Gemini 설정 가이드](gemini-cli-setup/GEMINI_SETUP.
 |------|-------------|
 | 접속하면 502 오류가 남 | EC2에서 설치가 아직 진행 중일 수 있습니다. SSM으로 접속해 `/var/log/user-data.log`를 확인하세요. `/var/lib/vscode-setup.done` 파일이 있으면 설치가 끝난 것입니다. |
 | 배포가 `Block Public Access enabled`로 실패함 | 기존 VPC에 BPA 예외가 없습니다. [BPA 설정](doc/deployment.md#준비할-것)을 보세요. |
-| 배포가 IAM Role `already exists` 오류로 실패함 | 같은 계정에 같은 이름의 스택이 이미 있습니다. [스택 이름을 바꿔](#같은-계정에-하나-더-배포하기) 배포하세요. |
+| 배포가 IAM Role `already exists` 오류로 실패함 | 같은 계정에 같은 이름의 스택이 이미 있습니다. [`STACK_NAME`을 바꿔](#2-배포) 배포하세요. |
 | 조회한 비밀번호가 맞지 않음 | 이전 버전 스택을 업데이트하면 서버는 예전 비밀번호를 계속 씁니다. [업데이트할 때](doc/deployment.md#이미-배포한-스택을-업데이트할-때)를 보세요. |
 
 ## 삭제
 
+삭제할 스택이 맞는지 이름과 리전을 먼저 확인하세요.
+
 ```bash
-aws cloudformation delete-stack --stack-name VscodeServerStack --region <Region>
+echo "$STACK_NAME / $REGION"
+aws cloudformation delete-stack --stack-name "$STACK_NAME" --region "$REGION"
 ```
 
-`STACK_NAME`을 지정해 배포했다면 그 이름을 넣으세요. 10~15분 이상 걸릴 수 있습니다. CDK bootstrap 리소스는 남으므로, 필요하면 [스택 삭제](doc/deployment.md#스택-삭제)를 보고 정리하세요.
+10~15분 이상 걸릴 수 있습니다. CDK bootstrap 리소스는 남으므로, 필요하면 [스택 삭제](doc/deployment.md#스택-삭제)를 보고 정리하세요.
 
 ## 상세 문서
 
