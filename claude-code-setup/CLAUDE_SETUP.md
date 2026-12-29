@@ -258,10 +258,10 @@ bash 06-switch-mode.sh setup        # 전체 프로필 재설정
 
 | 항목 | C4E (Enterprise) | 구독형 (Subscription) | Bedrock API |
 |------|------------------|----------------------|-------------|
-| 인증 방식 | OAuth/SSO (`claude login`) | API Key | API Key + Bearer Token |
-| `ANTHROPIC_API_KEY` | (해제) | Anthropic API Key | Anthropic API Key |
+| 인증 방식 | OAuth/SSO (`claude login`) | API Key | Bedrock API 키 |
+| `ANTHROPIC_API_KEY` | (해제) | Anthropic API Key | (해제) |
 | `CLAUDE_CODE_USE_BEDROCK` | (해제) | (해제) | `1` |
-| `AWS_BEARER_TOKEN_BEDROCK` | (해제) | (해제) | AWS Bearer Token |
+| `AWS_BEARER_TOKEN_BEDROCK` | (해제) | (해제) | Bedrock API 키 |
 | `ANTHROPIC_MODEL` | (기본값 사용) | (기본값 사용) | `global.anthropic.claude-*` |
 | 모델 ID 형식 | `claude-opus-4-7` 등 | `claude-opus-4-7` 등 | `global.anthropic.claude-opus-4-7` 등 |
 | `ENABLE_PROMPT_CACHING_1H` | 자동 (설정 불필요) | `1` | `1` |

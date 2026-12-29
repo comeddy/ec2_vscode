@@ -280,52 +280,34 @@ setup_bedrock() {
     echo -e "${CYAN}=== Bedrock API 프로필 설정 ===${NC}"
     echo ""
     echo -e "${DIM}  Amazon Bedrock 경유 사용자용${NC}"
-    echo -e "${DIM}  AWS Console > Bedrock > Model access 에서 모델 활성화 필요${NC}"
+    echo -e "${DIM}  AWS 콘솔 > Amazon Bedrock > API keys 에서 API 키 발급${NC}"
     echo ""
 
     # 기존 값 확인
-    local existing_api_key="" existing_bearer=""
+    local existing_bearer=""
     if [ -f "$BRK_ENV" ]; then
-        existing_api_key=$(grep "^export ANTHROPIC_API_KEY=" "$BRK_ENV" 2>/dev/null | head -1 | sed "s/export ANTHROPIC_API_KEY=['\"]//;s/['\"]$//" || echo "")
         existing_bearer=$(grep "^export AWS_BEARER_TOKEN_BEDROCK=" "$BRK_ENV" 2>/dev/null | head -1 | sed "s/export AWS_BEARER_TOKEN_BEDROCK=['\"]//;s/['\"]$//" || echo "")
     fi
 
-    # ANTHROPIC_API_KEY
-    if [ -n "$existing_api_key" ]; then
-        local masked="${existing_api_key:0:10}...${existing_api_key: -4}"
-        echo -e "  현재 API Key: ${DIM}$masked${NC}"
-        read -p "  새로 입력하시겠습니까? (y/n) [n]: " CHANGE_KEY
-        CHANGE_KEY="${CHANGE_KEY:-n}"
-        if [ "$CHANGE_KEY" = "y" ] || [ "$CHANGE_KEY" = "Y" ]; then
-            read -p "  ANTHROPIC_API_KEY: " BRK_API_KEY
-        else
-            BRK_API_KEY="$existing_api_key"
-        fi
-    else
-        read -p "  ANTHROPIC_API_KEY: " BRK_API_KEY
-    fi
-
-    if [ -z "$BRK_API_KEY" ]; then
-        fail "ANTHROPIC_API_KEY가 비어있습니다."
-    fi
-
-    # AWS_BEARER_TOKEN_BEDROCK
+    # Amazon Bedrock API 키 (AWS_BEARER_TOKEN_BEDROCK). ANTHROPIC_API_KEY는 필요하지 않음
     if [ -n "$existing_bearer" ]; then
         local masked_b="${existing_bearer:0:10}...${existing_bearer: -4}"
-        echo -e "  현재 Bearer Token: ${DIM}$masked_b${NC}"
+        echo -e "  현재 Bedrock API 키: ${DIM}$masked_b${NC}"
         read -p "  새로 입력하시겠습니까? (y/n) [n]: " CHANGE_BEARER
         CHANGE_BEARER="${CHANGE_BEARER:-n}"
         if [ "$CHANGE_BEARER" = "y" ] || [ "$CHANGE_BEARER" = "Y" ]; then
-            read -p "  AWS_BEARER_TOKEN_BEDROCK: " BRK_BEARER
+            read -rsp "  Bedrock API 키 (입력 내용 숨김): " BRK_BEARER
+            echo
         else
             BRK_BEARER="$existing_bearer"
         fi
     else
-        read -p "  AWS_BEARER_TOKEN_BEDROCK: " BRK_BEARER
+        read -rsp "  Bedrock API 키 (입력 내용 숨김): " BRK_BEARER
+        echo
     fi
 
     if [ -z "$BRK_BEARER" ]; then
-        fail "AWS_BEARER_TOKEN_BEDROCK가 비어있습니다."
+        fail "Bedrock API 키가 비어있습니다."
     fi
 
     # 모델 선택
@@ -353,7 +335,6 @@ setup_bedrock() {
 # Claude Code - Bedrock API Mode
 # Generated: $(date '+%Y-%m-%d %H:%M:%S')
 
-export ANTHROPIC_API_KEY='${BRK_API_KEY}'
 export AWS_BEARER_TOKEN_BEDROCK='${BRK_BEARER}'
 export CLAUDE_CODE_USE_BEDROCK=1
 export ANTHROPIC_MODEL='${BRK_MODEL}'
@@ -363,6 +344,9 @@ export ANTHROPIC_DEFAULT_HAIKU_MODEL='global.anthropic.claude-haiku-4-5-20251001
 export ANTHROPIC_SMALL_FAST_MODEL='us.anthropic.claude-haiku-4-5-20251001-v1:0'
 export CLAUDE_CODE_MAX_OUTPUT_TOKENS=${max_tokens}
 export ENABLE_PROMPT_CACHING_1H=1
+
+# Bedrock 모드에서는 Anthropic API 키를 쓰지 않으므로 해제
+unset ANTHROPIC_API_KEY
 EOF
 
     chmod 600 "$BRK_ENV"
@@ -619,7 +603,7 @@ case "${1:-}" in
         echo "모드 비교:"
         echo "  C4E          OAuth/SSO 인증, API Key 불필요, claude login 사용"
         echo "  Subscription Anthropic API Key 사용, 직접 연결"
-        echo "  Bedrock      API Key + Bearer Token, Amazon Bedrock 경유"
+        echo "  Bedrock      Bedrock API 키 사용, Anthropic API Key 불필요"
         echo ""
         ;;
     "")
