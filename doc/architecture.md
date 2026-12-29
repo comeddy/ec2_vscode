@@ -3,9 +3,11 @@
 [README](../README.md)로 돌아가기 · [배포 상세 가이드](deployment.md)
 
 ```
-① 웹   User ──HTTPS──> CloudFront ──VPC Origin──> Internal ALB (Private Subnet, HTTP:80) ──HTTP:8888──> EC2 (Private Subnet)
-② 셸   User ──HTTPS──> Systems Manager (Session Manager) <──SSM VPC Endpoint── EC2의 SSM Agent
+① 웹   User ──HTTPS──> CloudFront ──VPC Origin──> Internal ALB (Private Subnet, HTTP:80) ──HTTP:8888──> EC2의 code-server (Private Subnet)
+② 셸   User ──HTTPS──> Systems Manager (Session Manager) ──SSM VPC Endpoint──> EC2의 셸 (SSM Agent)
 ```
+
+②는 code-server 화면이 아니라 EC2의 셸로 접속합니다. EC2의 SSM Agent가 Systems Manager에 먼저 연결해 두고 그 연결로 세션이 오가므로, 인바운드 포트를 열지 않습니다.
 
 ALB를 Private Subnet의 내부(internal) ALB로 두고, CloudFront가 <strong>VPC 오리진</strong>으로만 접근하는 구조입니다.
 ALB에 퍼블릭 IP와 퍼블릭 DNS 레코드가 없으므로 인터넷에서 ALB로 직접 접근하는 경로가 없습니다.
