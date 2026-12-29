@@ -45,6 +45,7 @@
 ### 이미 배포한 스택을 업데이트할 때
 
 - <strong>리소스 교체</strong>: ALB, 대상 그룹, 리스너가 새로 만들어지고 CloudFront 오리진이 바뀝니다. 스택 밖에서 손으로 바꾼 설정(대체 도메인, 인증서, 추가 리스너 규칙 등)은 사라질 수 있습니다. 먼저 `cdk diff`로 확인하세요.
+- <strong>IAM Role 이름</strong>: 새 스택의 Role 이름에는 리전이 들어갑니다. `deploy_vscode.sh`는 이미 배포한 스택의 Role 이름을 찾아 그대로 유지합니다. `cdk diff`나 `cdk deploy`를 직접 실행할 때는 `ROLE_NAME=VscodeServerStack-VSCode-Role`처럼 기존 이름을 지정하세요. 지정하지 않으면 Role이 교체되어 직접 붙인 정책이 사라집니다.
 - <strong>비밀번호</strong>: 실행 중인 code-server는 예전 비밀번호를 그대로 씁니다. 설치 스크립트가 인스턴스의 첫 부팅 때만 비밀번호를 읽기 때문입니다.
   - 그래서 `PasswordCommand`가 보여 주는 값과 실제 비밀번호가 다릅니다.
   - 맞추려면 인스턴스를 교체하거나 `~/.config/code-server/config.yaml`을 직접 고칩니다.

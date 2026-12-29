@@ -155,7 +155,10 @@ export class VscodeStack extends cdk.Stack {
     // IAM Role for EC2 (SSM + CloudWatch)
     // -------------------------------------------------------
     const ec2Role = new iam.Role(this, 'EC2Role', {
-      roleName: `${this.stackName}-VSCode-Role`,
+      // IAM is account-wide, so the region keeps the same stack name usable in
+      // every region. Renaming replaces the role (and drops policies attached by
+      // hand), so ROLE_NAME lets stacks deployed with the old name keep it.
+      roleName: process.env.ROLE_NAME || `${this.stackName}-${this.region}-VSCode-Role`,
       assumedBy: new iam.ServicePrincipal('ec2.amazonaws.com'),
       managedPolicies: [
         iam.ManagedPolicy.fromAwsManagedPolicyName('AmazonSSMManagedInstanceCore'),
@@ -449,7 +452,7 @@ export class VscodeStack extends cdk.Stack {
     // -------------------------------------------------------
     const vpcOrigin = new cloudfront.VpcOrigin(this, 'VpcOrigin', {
       endpoint: cloudfront.VpcOriginEndpoint.applicationLoadBalancer(this.alb),
-      vpcOriginName: `${this.stackName}-internal-alb`,
+      vpcOriginName: `${this.stackName}-${this.region}-internal-alb`,
       httpPort: 80,
       protocolPolicy: cloudfront.OriginProtocolPolicy.HTTP_ONLY,
     });

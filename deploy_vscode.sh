@@ -24,9 +24,9 @@ BOLD='\033[1m'; DIM='\033[2m'
 WORK_DIR="$(cd "$(dirname "$0")" && pwd)"
 CDK_DIR="$WORK_DIR/infra-cdk"
 
-# 스택 이름. IAM Role 이름은 계정에서 하나만 쓸 수 있으므로, 같은 계정에 두 번째로 배포할 때 바꿉니다.
-# Stack name. IAM role names are unique per account; change it for a second deployment.
-#   예 / e.g.: STACK_NAME=VscodeServerStack-usw2 bash deploy_vscode.sh
+# 스택 이름. 리전이 다르면 같은 이름을 씁니다. 한 리전에 두 개를 배포할 때만 바꿉니다.
+# Stack name. The same name works in every region; change it only for a second stack in one region.
+#   예 / e.g.: STACK_NAME=VscodeServerStack-2 bash deploy_vscode.sh
 # ALB 이름(32자 제한)이 "<스택 이름>-Int-ALB"이므로 24자까지 / max 24 chars (ALB name limit)
 export STACK_NAME="${STACK_NAME:-VscodeServerStack}"
 if ! [[ "$STACK_NAME" =~ ^[A-Za-z][A-Za-z0-9-]{0,23}$ ]]; then
@@ -165,6 +165,23 @@ fi
 
 echo -e "  ${GREEN}선택된 리전 / Selected: $REGION${NC}"
 export AWS_DEFAULT_REGION="$REGION"
+
+# IAM Role 이름. 새 스택은 리전을 넣은 이름을 쓰고, 이미 배포한 스택은 기존 이름을 유지합니다.
+# (이름이 바뀌면 Role이 교체되어 직접 붙인 정책이 사라집니다)
+# IAM role name. New stacks include the region; an existing stack keeps its current role,
+# because a rename replaces the role and drops policies attached by hand.
+if ROLE_LOOKUP=$(aws cloudformation describe-stack-resources --stack-name "$STACK_NAME" --region "$REGION" \
+    --query "StackResources[?ResourceType=='AWS::IAM::Role' && ends_with(PhysicalResourceId || '', '-VSCode-Role')].PhysicalResourceId | [0]" \
+    --output text 2>&1); then
+    [ "$ROLE_LOOKUP" = "None" ] && ROLE_LOOKUP=""
+elif [[ "$ROLE_LOOKUP" == *"does not exist"* ]]; then
+    ROLE_LOOKUP=""
+else
+    echo -e "${RED}오류: 기존 스택 확인 실패 / ERROR: cannot check the existing stack${NC}"
+    echo "$ROLE_LOOKUP"
+    exit 1
+fi
+export ROLE_NAME="${ROLE_LOOKUP:-${STACK_NAME}-${REGION}-VSCode-Role}"
 
 ###############################################################################
 #  [4/8] VPC 선택 / VPC Selection                                              #
@@ -400,6 +417,7 @@ echo -e "  ${BOLD}├───────────────────�
 echo "  │  계정 / Account:    $ACCOUNT_ID"
 echo "  │  스택 / Stack:      $STACK_NAME"
 echo "  │  리전 / Region:     $REGION"
+echo "  │  IAM Role:          $ROLE_NAME"
 echo "  │  인스턴스 / Type:   $INSTANCE_TYPE"
 echo "  │  구조 / Arch:       CloudFront → VPC Origin → Internal ALB → EC2"
 echo "  │  ALB 인바운드:      $CF_PREFIX_LIST (CloudFront only)"
@@ -609,7 +627,7 @@ echo -e "  ${BOLD}┌───────────────────�
 echo -e "  ${BOLD}│  EC2 IAM Role                                               │${NC}"
 echo -e "  ${BOLD}├─────────────────────────────────────────────────────────────┤${NC}"
 echo -e "  │                                                             │"
-echo -e "  │  Role: ${GREEN}${STACK_NAME}-VSCode-Role${NC}                        │"
+echo -e "  │  Role: ${GREEN}${ROLE_NAME}${NC}                        │"
 echo -e "  │                                                             │"
 echo -e "  │  연결 정책 / Attached policies:                              │"
 echo -e "  │    - AmazonSSMManagedInstanceCore  (SSM 접속)               │"
@@ -617,7 +635,7 @@ echo -e "  │    - CloudWatchAgentServerPolicy   (모니터링)                
 echo -e "  │                                                             │"
 echo -e "  │  ${YELLOW}AdministratorAccess 추가 (전체 권한):${NC}                      │"
 echo -e "  │  aws iam attach-role-policy \\                              │"
-echo -e "  │    --role-name ${STACK_NAME}-VSCode-Role \\             │"
+echo -e "  │    --role-name ${ROLE_NAME} \\             │"
 echo -e "  │    --policy-arn arn:aws:iam::aws:policy/AdministratorAccess │"
 echo -e "  │                                                             │"
 echo -e "  ${BOLD}└─────────────────────────────────────────────────────────────┘${NC}"

@@ -10,8 +10,8 @@ const env = {
   region: process.env.CDK_DEFAULT_REGION || 'ap-northeast-2',
 };
 
-// IAM role names are unique per account, so a second deployment (for example in
-// another region) needs its own stack name. The construct ID stays the same.
+// The same stack name works in every region. Override it only to deploy a second
+// stack in one region. The construct ID stays the same.
 const stackName = process.env.STACK_NAME || 'VscodeServerStack';
 
 new VscodeStack(app, 'VscodeServerStack', {

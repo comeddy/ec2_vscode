@@ -26,7 +26,7 @@ export STACK_NAME=VscodeServerStack   # 스택 이름
 export REGION=ap-northeast-2          # 배포할 리전
 ```
 
-<strong>같은 계정에 이미 배포한 적이 있다면</strong> 리전이 달라도 `STACK_NAME`을 다른 이름으로 바꾸세요 (예: `VscodeServerStack-usw2`). 스택 이름으로 만드는 IAM Role 이름은 계정에서 하나만 쓸 수 있기 때문입니다. 이름은 영문자로 시작하고 영문, 숫자, 하이픈만 써서 24자 이내로 짓습니다.
+리전이 다르면 스택 이름은 그대로 두면 됩니다. <strong>한 리전에 두 개를 배포할 때만</strong> `STACK_NAME`을 바꾸세요 (예: `VscodeServerStack-2`). 이름은 영문자로 시작하고 영문, 숫자, 하이픈만 써서 24자 이내로 짓습니다.
 
 이제 배포합니다.
 
@@ -106,7 +106,6 @@ Gemini CLI를 쓰려면 [Gemini 설정 가이드](gemini-cli-setup/GEMINI_SETUP.
 |------|-------------|
 | 접속하면 502 오류가 남 | EC2에서 설치가 아직 진행 중일 수 있습니다. SSM으로 접속해 `/var/log/user-data.log`를 확인하세요. `/var/lib/vscode-setup.done` 파일이 있으면 설치가 끝난 것입니다. |
 | 배포가 `Block Public Access enabled`로 실패함 | 기존 VPC에 BPA 예외가 없습니다. [BPA 설정](doc/deployment.md#준비할-것)을 보세요. |
-| 배포가 IAM Role `already exists` 오류로 실패함 | 같은 계정에 같은 이름의 스택이 이미 있습니다. [`STACK_NAME`을 바꿔](#2-배포) 배포하세요. |
 | 조회한 비밀번호가 맞지 않음 | 이전 버전 스택을 업데이트하면 서버는 예전 비밀번호를 계속 씁니다. [업데이트할 때](doc/deployment.md#이미-배포한-스택을-업데이트할-때)를 보세요. |
 
 ## 삭제
