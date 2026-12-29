@@ -23,6 +23,20 @@ Linux (EC2/Amazon Linux) 및 macOS 환경 모두 지원합니다.
 
 > 모든 스크립트는 자동으로 OS를 감지하여 적절한 셸 설정 파일을 사용합니다.
 
+## 스크립트 목록
+
+| 순서 | 스크립트 | 설명 |
+|------|---------|------|
+| 01 | `01-setup-bedrock-env.sh` | Bedrock 환경변수 (~/.bashrc) 설정 |
+| 02 | `02-setup-vscode-settings.sh` | VS Code Extension (code-server) 설정 |
+| 03 | `03-setup-plugins-and-mcp.sh` | 플러그인 49개(공식 48개 + AWS 1개) + AWS MCP 서버 3개 설치 |
+| 04 | `04-update-claude.sh` | Claude Code CLI 업데이트 |
+| 05 | `05-setup-custom-plugin.sh` | 커스텀 플러그인 (project-init) 설치 |
+| 06 | `06-switch-mode.sh` | C4E / Anthropic API / Bedrock 모드 전환 |
+| 07 | `07-setup-aws-skills.sh` | 외부 저장소의 AWS 스킬 설치 (~/.claude/skills). 개수는 소스 저장소에 따라 달라짐 |
+| 08 | `08-setup-claude-hud.sh` | claude-hud 플러그인 설치 + statusLine HUD 설정 (~/.claude/settings.json) |
+| - | `mcp-toggle.sh` | MCP 서버 ON/OFF 인터랙티브 TUI |
+
 ## 스크립트 실행 순서
 
 ```
@@ -150,15 +164,15 @@ bash 03-setup-plugins-and-mcp.sh
 
 **설치 내용:**
 
-플러그인 (claude-plugins-official, 27개):
+플러그인 (claude-plugins-official, 48개):
 
 | 카테고리 | 플러그인 |
 |----------|---------|
-| 개발 워크플로우 | commit-commands, code-review, code-simplifier, feature-dev, pr-review-toolkit, claude-md-management, plugin-dev, agent-sdk-dev, claude-code-setup |
-| 프론트엔드 | frontend-design |
-| LSP | pyright-lsp, typescript-lsp, gopls-lsp, jdtls-lsp |
-| 외부 서비스 | context7, github, playwright, slack, stripe, linear, supabase, serena |
-| 유틸리티 | ralph-loop, superpowers, qodo-skills, explanatory-output-style, security-guidance |
+| 개발 워크플로우 (12) | commit-commands, code-review, code-simplifier, feature-dev, pr-review-toolkit, claude-md-management, plugin-dev, agent-sdk-dev, claude-code-setup, hookify, mcp-server-dev, skill-creator |
+| 프론트엔드 / 디자인 (1) | frontend-design |
+| LSP 언어 서버 (12) | pyright-lsp, typescript-lsp, gopls-lsp, jdtls-lsp, clangd-lsp, csharp-lsp, kotlin-lsp, lua-lsp, php-lsp, ruby-lsp, rust-analyzer-lsp, swift-lsp |
+| 외부 서비스 연동 (14) | context7, playwright, slack, stripe, linear, supabase, serena, github, gitlab, asana, discord, firebase, greptile, telegram |
+| 유틸리티 / 스타일 (9) | ralph-loop, superpowers, qodo-skills, explanatory-output-style, learning-output-style, security-guidance, playground, math-olympiad, laravel-boost |
 
 플러그인 (agent-plugins-for-aws, 1개):
 
@@ -265,6 +279,9 @@ source ~/.zshrc
 > C4E 모드 전환 후 로그인이 필요하면: `claude login`
 > 기존 `01-setup-bedrock-env.sh`로 설정한 환경변수는 자동으로 비활성화(주석 처리)됩니다.
 
+`06-switch-mode.sh`에서 `subscription`으로 표시되는 옵션은 실제로 `ANTHROPIC_API_KEY`를 설정하는 Anthropic API 방식입니다.
+Claude Pro/Max의 구독 로그인과는 과금 방식이 다릅니다. 참고: [Claude Code 인증 및 API 키 사용](https://code.claude.com/docs/en/authentication).
+
 ---
 
 ## 07-setup-aws-skills.sh
@@ -328,6 +345,21 @@ bash 08-setup-claude-hud.sh
 
 > statusLine 명령은 실행 시점에 최신 설치 버전을 동적 탐색하므로, 플러그인 업데이트 후 재실행이 불필요합니다.
 > 설정 적용에는 **Claude Code 재시작**이 필요합니다.
+
+### claude-hud HUD 화면 예시
+
+`08-setup-claude-hud.sh` 실행 후 Claude Code를 재시작하면 입력창 아래에 HUD가 표시됩니다.
+
+![claude-hud statusLine HUD 예시](../doc/claude-hud.png)
+
+기본으로 모델명·git 브랜치·컨텍스트 사용률이 표시되고, `08-setup-claude-hud.sh`가 켜는 확장 항목이 함께 나타납니다:
+
+- <strong>세션 이름</strong> — `/rename`으로 지정한 제목 또는 자동 생성된 세션 슬러그
+- 세션 경과 시간(⏱)과 MCP 개수
+- 실행한 도구 활동 (예: `✓ Bash ×10`, `✓ Edit ×5`)
+- 서브에이전트·Todo 진행률
+
+각 항목은 해당 데이터가 있을 때 표시됩니다.
 
 ---
 

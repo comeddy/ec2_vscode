@@ -1,6 +1,7 @@
 # Kiro CLI Setup Scripts
 
 VSCode Server 내에서 Kiro CLI 환경을 구성하는 스크립트 모음입니다.
+로컬 명령 확인은 Kiro CLI `2.12.1` 기준입니다. `04-update-kiro.sh`로 3.0 이상을 설치하면 `powers` 에이전트의 도구 설정 등도 [3.0 업그레이드 안내](https://kiro.dev/docs/cli/v3/)에 맞춰 변경해야 합니다.
 
 ## 사전 요구사항
 
@@ -178,3 +179,15 @@ bash kiro-cli-setup/05-install-skills.sh
 # 6. Kiro CLI 실행
 kiro-cli
 ```
+
+---
+
+## 참고
+
+> <strong>인증</strong>: 위 절차는 브라우저/디바이스 플로우 로그인을 사용합니다. 공식 문서의 Kiro API 키 인증은 지원되는 유료 구독의 CI/비대화형 실행을 위한 별도 방식이며, Amazon Bedrock API 키와는 다릅니다.
+>
+> <strong>MCP 서버 2개</strong>: 이 스크립트는 Terraform·Bedrock AgentCore MCP 서버만 등록합니다. Cost Explorer·Pricing·Diagram 전용 도구가 모두 내장되어 있다는 의미는 아니며, 추가 도구는 사용하는 Kiro 버전과 필요한 기능에 맞춰 구성합니다.
+>
+> <strong>스킬</strong>: 설치 후 `kiro-cli chat --agent powers`로 스킬이 포함된 `powers` 에이전트를 사용하거나, 채팅 중 `/agent powers`로 전환할 수 있습니다. 기본 에이전트로 지정하려면 `kiro-cli settings chat.defaultAgent powers`.
+
+참고: [Kiro CLI 인증](https://kiro.dev/docs/getting-started/authentication/), [내장 도구](https://kiro.dev/docs/reference/built-in-tools/), [커스텀 에이전트의 스킬](https://kiro.dev/docs/custom-agents/creating/).
