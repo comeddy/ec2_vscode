@@ -25,6 +25,8 @@ ALB에 퍼블릭 IP와 퍼블릭 DNS 레코드가 없으므로 인터넷에서 A
 | CloudFront VPC 오리진 | CloudFront가 Private Subnet에 서비스 관리형 ENI를 만들어 내부 ALB로 연결 |
 | ALB | 내부(internal) 스킴, HTTP:80. 인바운드는 CloudFront origin-facing Prefix List만 허용 |
 | EC2 | code-server + Claude Code + Kiro CLI. 인바운드는 ALB Security Group(8888)만 허용 |
+| Secrets Manager | code-server 비밀번호(24자 자동 생성) 보관. EC2가 부팅할 때 인스턴스 역할로 조회 |
+| Systems Manager | Session Manager 접속 (SSM VPC Endpoint 경유). SSH와 22번 포트는 열지 않음 |
 
 ### 보안 기능
 
