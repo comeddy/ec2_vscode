@@ -21,19 +21,14 @@ echo "  대상 OS: $OS_TYPE"
 echo "  설정 파일: $SHELL_RC"
 echo
 
-# ANTHROPIC_API_KEY 값 입력받기
-read -p "ANTHROPIC_API_KEY 값을 입력하세요: " ANTHROPIC_KEY
-
-if [ -z "$ANTHROPIC_KEY" ]; then
-    echo "오류: ANTHROPIC_API_KEY 값이 비어있습니다."
-    exit 1
-fi
-
-# AWS_BEARER_TOKEN_BEDROCK 값 입력받기
-read -p "AWS_BEARER_TOKEN_BEDROCK 값을 입력하세요: " AWS_TOKEN
+# Amazon Bedrock API 키 입력받기 (화면에 표시하지 않음)
+# Bedrock 연결에는 ANTHROPIC_API_KEY가 필요하지 않습니다.
+echo "Amazon Bedrock API 키가 필요합니다. (AWS 콘솔 > Amazon Bedrock > API keys에서 발급)"
+read -rsp "Bedrock API 키를 입력하세요 (입력 내용 숨김): " AWS_TOKEN
+echo
 
 if [ -z "$AWS_TOKEN" ]; then
-    echo "오류: AWS_BEARER_TOKEN_BEDROCK 값이 비어있습니다."
+    echo "오류: Bedrock API 키가 비어있습니다."
     exit 1
 fi
 
@@ -112,7 +107,6 @@ fi
 cat >> "$SHELL_RC" << EOF
 
 # Claude Code + Amazon Bedrock 설정
-export ANTHROPIC_API_KEY="${ANTHROPIC_KEY}"
 export AWS_BEARER_TOKEN_BEDROCK='${AWS_TOKEN}'
 export CLAUDE_CODE_USE_BEDROCK=1
 export ANTHROPIC_MODEL='${SELECTED_MODEL}'

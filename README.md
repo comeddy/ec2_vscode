@@ -73,9 +73,17 @@ aws cloudformation describe-stacks --stack-name "$STACK_NAME" --region "$REGION"
 
 ## 배포 후 AI 도구 설정
 
-VSCode Server 터미널의 저장소 폴더에서 실행합니다. 저장소가 없으면 먼저 `git clone`으로 받습니다.
+새 서버에는 이 저장소가 없습니다. VSCode Server 터미널에서 먼저 받은 뒤, 아래 명령을 이 폴더에서 실행합니다.
+
+```bash
+cd ~
+git clone https://github.com/comeddy/ec2_vscode.git
+cd ec2_vscode
+```
 
 <strong>Claude Code (Amazon Bedrock)</strong> · [상세 가이드](claude-code-setup/CLAUDE_SETUP.md)
+
+Amazon Bedrock API 키가 필요합니다. AWS 콘솔의 <strong>Amazon Bedrock → API keys</strong>에서 발급하세요 ([발급 방법](https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys.html)). 스크립트가 이 키와 사용할 모델을 묻습니다. Anthropic API 키는 필요하지 않습니다.
 
 ```bash
 bash claude-code-setup/01-setup-bedrock-env.sh

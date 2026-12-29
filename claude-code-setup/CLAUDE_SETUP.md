@@ -80,14 +80,12 @@ bash 01-setup-bedrock-env.sh
 ```
 
 **대화형 입력 항목:**
-- `ANTHROPIC_API_KEY` - Anthropic API 키
-- `AWS_BEARER_TOKEN_BEDROCK` - AWS Bearer Token
+- Amazon Bedrock API 키 (`AWS_BEARER_TOKEN_BEDROCK`, 입력 내용 숨김) - AWS 콘솔의 Amazon Bedrock → API keys에서 발급합니다. `ANTHROPIC_API_KEY`는 필요하지 않습니다.
 - 모델 선택 (Opus 4.8 / Opus 4.7 / Opus 4.6 / Sonnet 4.6)
 - Max Output Tokens 선택 (4096 / 16384 / 32768)
 
 **설정되는 환경변수:**
 ```bash
-ANTHROPIC_API_KEY
 AWS_BEARER_TOKEN_BEDROCK
 CLAUDE_CODE_USE_BEDROCK=1
 ANTHROPIC_MODEL                    # 선택한 모델
