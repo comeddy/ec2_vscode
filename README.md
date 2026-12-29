@@ -4,7 +4,7 @@
 
 ![VSCode on EC2 Architecture](VSCode%20on%20EC2.png)
 
-- <strong>진입점은 CloudFront 하나</strong>입니다. ALB와 EC2는 Private Subnet에 있고 퍼블릭 IP가 없습니다.
+- <strong>웹 진입점은 CloudFront 하나</strong>입니다. ALB와 EC2는 Private Subnet에 있고 퍼블릭 IP가 없습니다.
 - <strong>비밀번호</strong>는 자동으로 만들어져 Secrets Manager에 보관됩니다.
 - <strong>셸 접속</strong>은 SSM Session Manager로 합니다. SSH 포트는 열지 않습니다.
 

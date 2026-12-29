@@ -3,7 +3,8 @@
 [README](../README.md)로 돌아가기 · [배포 상세 가이드](deployment.md)
 
 ```
-User ──HTTPS──> CloudFront ──VPC Origin──> Internal ALB (Private Subnet, HTTP:80) ──HTTP:8888──> EC2 (Private Subnet)
+① 웹   User ──HTTPS──> CloudFront ──VPC Origin──> Internal ALB (Private Subnet, HTTP:80) ──HTTP:8888──> EC2 (Private Subnet)
+② 셸   User ──HTTPS──> Systems Manager (Session Manager) <──SSM VPC Endpoint── EC2의 SSM Agent
 ```
 
 ALB를 Private Subnet의 내부(internal) ALB로 두고, CloudFront가 <strong>VPC 오리진</strong>으로만 접근하는 구조입니다.
@@ -17,7 +18,7 @@ ALB에 퍼블릭 IP와 퍼블릭 DNS 레코드가 없으므로 인터넷에서 A
 | VPC | 신규 생성 시 10.254.0.0/16. 기존 VPC 선택은 CDK 배포에서 지원 |
 | Public Subnet A/B | NAT Gateway 1개 (아웃바운드 전용). ALB와 EC2는 두지 않음 |
 | Private Subnet A/B | 내부 ALB, VSCode Server EC2 1대, CloudFront VPC 오리진 ENI, SSM VPC Endpoint |
-| CloudFront | HTTPS 종료. 유일한 진입점 |
+| CloudFront | HTTPS 종료. 웹 접속의 유일한 진입점 |
 | CloudFront VPC 오리진 | CloudFront가 Private Subnet에 서비스 관리형 ENI를 만들어 내부 ALB로 연결 |
 | ALB | 내부(internal) 스킴, HTTP:80. 인바운드는 CloudFront origin-facing Prefix List만 허용 |
 | EC2 | code-server + Claude Code + Kiro CLI. 인바운드는 ALB Security Group(8888)만 허용 |
@@ -26,7 +27,7 @@ ALB에 퍼블릭 IP와 퍼블릭 DNS 레코드가 없으므로 인터넷에서 A
 
 ## 보안 기능
 
-- <strong>진입점은 CloudFront 하나</strong>: ALB는 Private Subnet에 있는 내부 ALB라서 퍼블릭 IP와 퍼블릭 DNS 레코드가 없습니다. CloudFront만 VPC 오리진으로 ALB에 도달합니다.
+- <strong>웹 진입점은 CloudFront 하나</strong>: ALB는 Private Subnet에 있는 내부 ALB라서 퍼블릭 IP와 퍼블릭 DNS 레코드가 없습니다. CloudFront만 VPC 오리진으로 ALB에 도달합니다.
 - <strong>ALB Security Group</strong>: 인바운드는 CloudFront origin-facing Prefix List의 TCP 80만 허용합니다. `0.0.0.0/0` 규칙은 없습니다.
 - <strong>EC2</strong>: Private Subnet에 있고 퍼블릭 IP가 없습니다. 인바운드는 ALB Security Group의 TCP 8888만 허용합니다.
 - <strong>비밀번호</strong>: 스택이 24자 비밀번호를 Secrets Manager에 만들고, EC2가 부팅할 때 인스턴스 역할로 읽습니다. 템플릿, 스택 파라미터, UserData, 스택 출력에는 남지 않습니다.
