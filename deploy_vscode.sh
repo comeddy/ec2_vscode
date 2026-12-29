@@ -8,6 +8,11 @@ set -e
 #   대화형으로 계정, 리전, VPC, 인스턴스 타입을 선택합니다.                        #
 #   Interactively select account, region, VPC, and instance type.              #
 #                                                                              #
+#   구조 / Architecture:                                                       #
+#     CloudFront -> VPC Origin -> Internal ALB (Private) -> EC2 (Private)      #
+#     ALB는 Private Subnet에만 있으며 인터넷에서 직접 접근할 수 없습니다.          #
+#     The ALB lives in private subnets only; no direct internet access.        #
+#                                                                              #
 #   CDK 프로젝트: infra-cdk/                                                    #
 #   기본값: t4g.2xlarge (ARM64 Graviton)                                        #
 #                                                                              #
@@ -225,9 +230,11 @@ for s in priv:
     name = next((t['Value'] for t in s.get('Tags',[]) if t['Key']=='Name'), '')
     print('      {} {} {}'.format(s['SubnetId'], s['AvailabilityZone'], name))
 
-if len(pub) < 1 or len(priv) < 1:
+priv_azs = set(s['AvailabilityZone'] for s in priv)
+if len(priv_azs) < 2:
     print()
-    print('    WARNING: Need at least 1 public + 1 private subnet.')
+    print('    WARNING: 내부 ALB에는 서로 다른 AZ의 Private 서브넷 2개 이상이 필요합니다.')
+    print('    WARNING: The internal ALB needs private subnets in at least 2 AZs.')
 "
         else
             echo -e "  ${YELLOW}잘못된 선택. 새 VPC 생성.${NC}"
@@ -238,6 +245,19 @@ fi
 echo ""
 if [ "$USE_EXISTING_VPC" = "true" ]; then
     echo -e "  ${GREEN}기존 VPC 사용 / Using existing VPC: $EXISTING_VPC_ID${NC}"
+
+    # CloudFront VPC 오리진 전제 조건: VPC에 Internet Gateway 연결 필요
+    # (표식 용도. 오리진 트래픽은 IGW를 경유하지 않음)
+    # VPC origin prerequisite: an internet gateway attached to the VPC (marker only).
+    VPC_IGW=$(aws ec2 describe-internet-gateways \
+        --filters "Name=attachment.vpc-id,Values=$EXISTING_VPC_ID" \
+        --query "InternetGateways[0].InternetGatewayId" --output text --region "$REGION" 2>/dev/null || echo "None")
+    if [ -z "$VPC_IGW" ] || [ "$VPC_IGW" = "None" ]; then
+        echo -e "${RED}오류: VPC에 Internet Gateway가 없습니다. CloudFront VPC 오리진을 만들 수 없습니다.${NC}"
+        echo -e "${RED}ERROR: No internet gateway attached to this VPC; a CloudFront VPC origin cannot be created.${NC}"
+        exit 1
+    fi
+    echo "  Internet Gateway: $VPC_IGW"
 
     VPC_CIDR=$(aws ec2 describe-vpcs --vpc-ids "$EXISTING_VPC_ID" --region "$REGION" \
         --query "Vpcs[0].CidrBlock" --output text 2>/dev/null || echo "10.0.0.0/8")
@@ -259,6 +279,22 @@ if [ "$USE_EXISTING_VPC" = "true" ]; then
     fi
 else
     echo -e "  ${GREEN}새 VPC 생성 / Creating new VPC: ${VPC_NAME} (10.254.0.0/16)${NC}"
+
+    # 일부 AZ는 CloudFront VPC 오리진을 지원하지 않습니다. 새 VPC는 이름순 앞 2개 AZ를 사용합니다.
+    # Some AZs do not support CloudFront VPC origins. A new VPC uses the first 2 AZs by name.
+    UNSUPPORTED_AZ_IDS="use1-az3 usw1-az2 apne1-az3 cac1-az3"
+    NEW_VPC_AZS=$(aws ec2 describe-availability-zones --region "$REGION" \
+        --filters "Name=state,Values=available" "Name=zone-type,Values=availability-zone" \
+        --query "sort_by(AvailabilityZones,&ZoneName)[:2].[ZoneName,ZoneId]" --output text 2>/dev/null || echo "")
+    while read -r AZ_NAME AZ_ID; do
+        [ -z "$AZ_ID" ] && continue
+        for BAD in $UNSUPPORTED_AZ_IDS; do
+            if [ "$AZ_ID" = "$BAD" ]; then
+                echo -e "  ${YELLOW}경고: $AZ_NAME ($AZ_ID)는 CloudFront VPC 오리진 미지원 AZ입니다. 배포가 실패할 수 있습니다.${NC}"
+                echo -e "  ${YELLOW}WARNING: $AZ_NAME ($AZ_ID) does not support CloudFront VPC origins; the deployment may fail.${NC}"
+            fi
+        done
+    done <<< "$NEW_VPC_AZS"
 fi
 
 ###############################################################################
@@ -333,7 +369,8 @@ fi
 echo ""
 echo -e "${CYAN}[7/8] 설정 확인 / Confirm Configuration...${NC}"
 
-# CloudFront Prefix List
+# CloudFront Prefix List (내부 ALB 보안 그룹의 유일한 인바운드 소스)
+# The only inbound source allowed by the internal ALB security group.
 CF_PREFIX_LIST=$(aws ec2 describe-managed-prefix-lists \
     --filters "Name=prefix-list-name,Values=com.amazonaws.global.cloudfront.origin-facing" \
     --query "PrefixLists[0].PrefixListId" --output text --region "$REGION" 2>/dev/null || echo "")
@@ -342,26 +379,9 @@ if [ -z "$CF_PREFIX_LIST" ] || [ "$CF_PREFIX_LIST" = "None" ]; then
     exit 1
 fi
 
-# VSCode Password
-VSCODE_PASSWORD="${VSCODE_PASSWORD:-}"
-if [ -z "$VSCODE_PASSWORD" ]; then
-    echo ""
-    while true; do
-        read -sp "  VSCode 비밀번호 (8자 이상) / Password (min 8 chars): " VSCODE_PASSWORD
-        echo ""
-        if [ ${#VSCODE_PASSWORD} -ge 8 ]; then
-            read -sp "  비밀번호 확인 / Confirm password: " VSCODE_PASSWORD_CONFIRM
-            echo ""
-            if [ "$VSCODE_PASSWORD" = "$VSCODE_PASSWORD_CONFIRM" ]; then
-                break
-            else
-                echo -e "  ${RED}비밀번호 불일치 / Passwords do not match${NC}"
-            fi
-        else
-            echo -e "  ${RED}8자 이상 입력 / Must be 8+ characters${NC}"
-        fi
-    done
-fi
+# VSCode 비밀번호는 입력받지 않습니다 / No password prompt.
+# 스택이 Secrets Manager에 비밀번호를 생성하고 EC2가 부팅 시 읽습니다.
+# The stack generates it in Secrets Manager; the instance reads it at boot.
 
 echo ""
 echo -e "  ${BOLD}┌─────────────────────────────────────────────────┐${NC}"
@@ -370,13 +390,14 @@ echo -e "  ${BOLD}├───────────────────�
 echo "  │  계정 / Account:    $ACCOUNT_ID"
 echo "  │  리전 / Region:     $REGION"
 echo "  │  인스턴스 / Type:   $INSTANCE_TYPE"
-echo "  │  CF Prefix List:    $CF_PREFIX_LIST"
+echo "  │  구조 / Arch:       CloudFront → VPC Origin → Internal ALB → EC2"
+echo "  │  ALB 인바운드:      $CF_PREFIX_LIST (CloudFront only)"
 if [ -n "$EXISTING_VPC_ID" ]; then
     echo "  │  VPC:               $EXISTING_VPC_ID (기존 / existing)"
 else
     echo "  │  VPC:               새로 생성 / new ($VPC_NAME, 10.254.0.0/16)"
 fi
-echo "  │  비밀번호 / PW:     $(printf '*%.0s' $(seq 1 ${#VSCODE_PASSWORD}))"
+echo "  │  비밀번호 / PW:     Secrets Manager 자동 생성 / auto-generated"
 echo -e "  ${BOLD}└─────────────────────────────────────────────────┘${NC}"
 echo ""
 read -p "  배포 시작? / Start deployment? (y/n) [y]: " CONFIRM
@@ -489,12 +510,11 @@ if [ "$SKIP_VPC_ENDPOINTS" = "true" ]; then
 fi
 
 echo ""
-echo -e "  ${CYAN}CDK 배포 중... (5-10분) / Deploying via CDK (5-10 min)...${NC}"
+echo -e "  ${CYAN}CDK 배포 중... (VPC 오리진 생성 포함 15-25분) / Deploying via CDK (15-25 min incl. VPC origin)...${NC}"
 echo ""
 
 npx cdk deploy VscodeServerStack \
     --parameters InstanceType="$INSTANCE_TYPE" \
-    --parameters VSCodePassword="$VSCODE_PASSWORD" \
     --parameters CloudFrontPrefixListId="$CF_PREFIX_LIST" \
     --parameters ExistingVpcId="${EXISTING_VPC_ID}" \
     --parameters VpcName="${VPC_NAME:-mgmt-vpc}" \
@@ -519,6 +539,7 @@ parse_output() {
 CF_URL=$(parse_output "CloudFrontURL")
 INSTANCE_ID=$(parse_output "InstanceId")
 VPC_ID=$(parse_output "VPCId")
+PASSWORD_COMMAND=$(parse_output "PasswordCommand")
 
 echo ""
 echo -e "${GREEN}=================================================================${NC}"
@@ -537,7 +558,7 @@ echo -e "  ${BOLD}├───────────────────�
 echo -e "  │                                                 │"
 echo -e "  │  ${GREEN}방법 1: VSCode Server (브라우저)${NC}               │"
 echo -e "  │  URL: ${BOLD}${CF_URL}${NC}"
-echo -e "  │  비밀번호 / Password: (설정한 비밀번호)          │"
+echo -e "  │  비밀번호 / Password: 아래 명령으로 조회 / see below │"
 echo -e "  │                                                 │"
 echo -e "  │  ${GREEN}방법 2: SSM Session Manager (터미널)${NC}          │"
 echo -e "  │  aws ssm start-session \\                       │"
@@ -545,6 +566,9 @@ echo -e "  │    --target $INSTANCE_ID \\      │"
 echo -e "  │    --region $REGION                     │"
 echo -e "  │                                                 │"
 echo -e "  ${BOLD}└─────────────────────────────────────────────────┘${NC}"
+echo ""
+echo -e "  ${BOLD}비밀번호 조회 / Get the password${NC} (Secrets Manager, secretsmanager:GetSecretValue 필요):"
+echo "    $PASSWORD_COMMAND"
 echo ""
 echo -e "  ${BOLD}┌─────────────────────────────────────────────────────────────┐${NC}"
 echo -e "  ${BOLD}│  EC2 IAM Role                                               │${NC}"
@@ -562,6 +586,12 @@ echo -e "  │    --role-name VscodeServerStack-VSCode-Role \\             │"
 echo -e "  │    --policy-arn arn:aws:iam::aws:policy/AdministratorAccess │"
 echo -e "  │                                                             │"
 echo -e "  ${BOLD}└─────────────────────────────────────────────────────────────┘${NC}"
+echo ""
+echo -e "  ${BOLD}보안 구조 / Security:${NC}"
+echo "    - ALB는 Private Subnet의 내부(internal) ALB입니다. 퍼블릭 IP가 없어 직접 접근할 수 없습니다."
+echo "      The ALB is internal (private subnets, no public IP) and cannot be reached directly."
+echo "    - 유일한 진입점은 위 CloudFront URL입니다 (CloudFront VPC Origin 경유)."
+echo "      The CloudFront URL above is the only entry point (via a CloudFront VPC origin)."
 echo ""
 echo -e "  ${YELLOW}CloudFront 배포 완료까지 3-5분 소요될 수 있습니다.${NC}"
 echo -e "  ${YELLOW}EC2 UserData 설치 완료까지 추가 5-10분 소요됩니다.${NC}"

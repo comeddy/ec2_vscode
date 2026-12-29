@@ -2,16 +2,19 @@
 # =============================================================================
 # VSCode Server → 기존 VPC 배포 스크립트
 #
-# VPC 이름으로 기존 VPC를 찾고, Public/Private 서브넷을 자동 탐색하여
+# VPC 이름으로 기존 VPC를 찾고, Private 서브넷을 자동 탐색하여
 # VSCode Server를 배포합니다.
 #
+# 구조: CloudFront -> VPC Origin -> Internal ALB (Private Subnet 2개) -> EC2
+# 전제: VPC에 Internet Gateway가 연결되어 있어야 합니다 (CloudFront VPC 오리진 요구사항).
+#
 # Usage:
-#   bash ~/ec2_vscode/deploy_vscode_existing_vpc.sh
+#   bash ~/ec2_vscode/legacy/deploy_vscode_existing_vpc.sh
 # =============================================================================
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-TEMPLATE_SRC="${SCRIPT_DIR}/vscode_existing_vpc.yaml"
+TEMPLATE_SRC="${SCRIPT_DIR}/../templates/vscode_existing_vpc.yaml"
 
 # =============================================================================
 # 1. Stack name
@@ -56,24 +59,10 @@ export AWS_REGION
 echo "  Region: ${AWS_REGION}"
 
 # =============================================================================
-# 3. 비밀번호 입력
+# 3. 비밀번호
 # =============================================================================
-echo ""
-while true; do
-    read -rsp "VSCode Password (8자 이상): " VSCODE_PASSWORD
-    echo ""
-    if [ "${#VSCODE_PASSWORD}" -ge 8 ]; then
-        read -rsp "Password 확인: " VSCODE_PASSWORD_CONFIRM
-        echo ""
-        if [ "${VSCODE_PASSWORD}" = "${VSCODE_PASSWORD_CONFIRM}" ]; then
-            break
-        else
-            echo "ERROR: 비밀번호가 일치하지 않습니다. 다시 입력하세요."
-        fi
-    else
-        echo "ERROR: 8자 이상 입력하세요."
-    fi
-done
+# 비밀번호는 입력받지 않습니다. 스택이 Secrets Manager에 생성하고
+# EC2가 부팅 시 읽습니다. 배포가 끝나면 조회 명령을 출력합니다.
 
 # =============================================================================
 # 4. 인스턴스 타입 선택
@@ -202,6 +191,19 @@ done
 echo ""
 echo "  선택된 VPC: ${SELECTED_VPC_ID} (${SELECTED_VPC_NAME}) — ${SELECTED_VPC_CIDR}"
 
+# CloudFront VPC 오리진은 VPC에 Internet Gateway가 연결되어 있어야 생성됩니다.
+# (표식 용도이며, 오리진 트래픽이 IGW를 경유하지는 않습니다.)
+VPC_IGW=$(aws ec2 describe-internet-gateways \
+    --filters "Name=attachment.vpc-id,Values=${SELECTED_VPC_ID}" \
+    --query 'InternetGateways[0].InternetGatewayId' \
+    --output text --region "${AWS_REGION}" 2>/dev/null || echo "None")
+if [ "${VPC_IGW}" = "None" ] || [ -z "${VPC_IGW}" ]; then
+    echo "ERROR: VPC에 Internet Gateway가 연결되어 있지 않습니다."
+    echo "  CloudFront VPC 오리진을 만들려면 VPC에 Internet Gateway가 필요합니다."
+    exit 1
+fi
+echo "  Internet Gateway: ${VPC_IGW}"
+
 # =============================================================================
 # 6. 서브넷 자동 탐색 및 선택
 # =============================================================================
@@ -266,84 +268,62 @@ for i in "${!PRV_IDS[@]}"; do
     printf "    %2d) %-26s  %-16s  %-18s  %s\n" "$((i+1))" "${PRV_IDS[$i]}" "${PRV_AZS[$i]}" "${PRV_CIDRS[$i]}" "${PRV_NAMES[$i]}"
 done
 
-# --- Public Subnet 2개 선택 (ALB 용, 서로 다른 AZ 필요) ---
+# --- Private Subnet 2개 선택 (내부 ALB 용, 서로 다른 AZ 필요 / A에는 EC2도 배치) ---
 echo ""
-if [ "${#PUB_IDS[@]}" -lt 2 ]; then
-    echo "ERROR: ALB에 최소 2개의 Public 서브넷 (서로 다른 AZ)이 필요합니다."
-    echo "  현재 Public 서브넷: ${#PUB_IDS[@]}개"
+if [ "${#PRV_IDS[@]}" -lt 2 ]; then
+    echo "ERROR: 내부 ALB에 최소 2개의 Private 서브넷 (서로 다른 AZ)이 필요합니다."
+    echo "  현재 Private 서브넷: ${#PRV_IDS[@]}개"
     exit 1
 fi
 
-# 2개 서로 다른 AZ의 Public 서브넷 자동 선택 시도
-AUTO_PUB_A=""
-AUTO_PUB_B=""
+# 2개 서로 다른 AZ의 Private 서브넷 자동 선택 시도
+AUTO_PRV_A=""
+AUTO_PRV_B=""
 AUTO_AZ_A=""
-for i in "${!PUB_IDS[@]}"; do
-    if [ -z "${AUTO_PUB_A}" ]; then
-        AUTO_PUB_A="${PUB_IDS[$i]}"
-        AUTO_AZ_A="${PUB_AZS[$i]}"
-    elif [ "${PUB_AZS[$i]}" != "${AUTO_AZ_A}" ]; then
-        AUTO_PUB_B="${PUB_IDS[$i]}"
+for i in "${!PRV_IDS[@]}"; do
+    if [ -z "${AUTO_PRV_A}" ]; then
+        AUTO_PRV_A="${PRV_IDS[$i]}"
+        AUTO_AZ_A="${PRV_AZS[$i]}"
+    elif [ "${PRV_AZS[$i]}" != "${AUTO_AZ_A}" ]; then
+        AUTO_PRV_B="${PRV_IDS[$i]}"
         break
     fi
 done
 
-if [ -n "${AUTO_PUB_A}" ] && [ -n "${AUTO_PUB_B}" ]; then
-    echo "  ALB용 Public 서브넷 자동 선택:"
-    echo "    A: ${AUTO_PUB_A}"
-    echo "    B: ${AUTO_PUB_B}"
-    read -rp "  이대로 사용하시겠습니까? (Y/n): " USE_AUTO_PUB
-    USE_AUTO_PUB="${USE_AUTO_PUB:-Y}"
-    if [[ "${USE_AUTO_PUB}" =~ ^[yY]$ ]]; then
-        SELECTED_PUB_A="${AUTO_PUB_A}"
-        SELECTED_PUB_B="${AUTO_PUB_B}"
+if [ -n "${AUTO_PRV_A}" ] && [ -n "${AUTO_PRV_B}" ]; then
+    echo "  Private 서브넷 자동 선택:"
+    echo "    A (EC2 + 내부 ALB): ${AUTO_PRV_A}"
+    echo "    B (내부 ALB)      : ${AUTO_PRV_B}"
+    read -rp "  이대로 사용하시겠습니까? (Y/n): " USE_AUTO_PRV
+    USE_AUTO_PRV="${USE_AUTO_PRV:-Y}"
+    if [[ "${USE_AUTO_PRV}" =~ ^[yY]$ ]]; then
+        SELECTED_PRV_A="${AUTO_PRV_A}"
+        SELECTED_PRV_B="${AUTO_PRV_B}"
     fi
 fi
 
-if [ -z "${SELECTED_PUB_A:-}" ]; then
+if [ -z "${SELECTED_PRV_A:-}" ]; then
     echo ""
-    echo "  ALB용 Public 서브넷 A 번호를 선택하세요:"
+    echo "  Private 서브넷 A (EC2 + 내부 ALB) 번호를 선택하세요:"
     while true; do
-        read -rp "  Public Subnet A 번호: " PUB_A_NUM
-        if [[ "${PUB_A_NUM}" =~ ^[0-9]+$ ]] && [ "${PUB_A_NUM}" -ge 1 ] && [ "${PUB_A_NUM}" -le "${#PUB_IDS[@]}" ]; then
-            SELECTED_PUB_A="${PUB_IDS[$((PUB_A_NUM-1))]}"
-            SELECTED_PUB_A_AZ="${PUB_AZS[$((PUB_A_NUM-1))]}"
+        read -rp "  Private Subnet A 번호: " PRV_A_NUM
+        if [[ "${PRV_A_NUM}" =~ ^[0-9]+$ ]] && [ "${PRV_A_NUM}" -ge 1 ] && [ "${PRV_A_NUM}" -le "${#PRV_IDS[@]}" ]; then
+            SELECTED_PRV_A="${PRV_IDS[$((PRV_A_NUM-1))]}"
+            SELECTED_PRV_A_AZ="${PRV_AZS[$((PRV_A_NUM-1))]}"
             break
         fi
         echo "  ERROR: 유효한 번호를 입력하세요."
     done
 
-    echo "  ALB용 Public 서브넷 B 번호를 선택하세요 (다른 AZ):"
+    echo "  Private 서브넷 B (내부 ALB) 번호를 선택하세요 (다른 AZ):"
     while true; do
-        read -rp "  Public Subnet B 번호: " PUB_B_NUM
-        if [[ "${PUB_B_NUM}" =~ ^[0-9]+$ ]] && [ "${PUB_B_NUM}" -ge 1 ] && [ "${PUB_B_NUM}" -le "${#PUB_IDS[@]}" ]; then
-            if [ "${PUB_AZS[$((PUB_B_NUM-1))]}" = "${SELECTED_PUB_A_AZ}" ]; then
+        read -rp "  Private Subnet B 번호: " PRV_B_NUM
+        if [[ "${PRV_B_NUM}" =~ ^[0-9]+$ ]] && [ "${PRV_B_NUM}" -ge 1 ] && [ "${PRV_B_NUM}" -le "${#PRV_IDS[@]}" ]; then
+            if [ "${PRV_AZS[$((PRV_B_NUM-1))]}" = "${SELECTED_PRV_A_AZ}" ]; then
                 echo "  ERROR: Subnet A와 다른 AZ의 서브넷을 선택하세요."
                 continue
             fi
-            SELECTED_PUB_B="${PUB_IDS[$((PUB_B_NUM-1))]}"
-            break
-        fi
-        echo "  ERROR: 유효한 번호를 입력하세요."
-    done
-fi
-
-# --- Private Subnet 선택 (EC2 용) ---
-echo ""
-if [ "${#PRV_IDS[@]}" -eq 0 ]; then
-    echo "ERROR: Private 서브넷을 찾을 수 없습니다."
-    exit 1
-elif [ "${#PRV_IDS[@]}" -eq 1 ]; then
-    SELECTED_PRV_A="${PRV_IDS[0]}"
-    echo "  EC2용 Private 서브넷 (자동): ${SELECTED_PRV_A} (${PRV_NAMES[0]})"
-else
-    echo "  EC2용 Private 서브넷 번호를 선택하세요:"
-    while true; do
-        read -rp "  Private Subnet 번호 [default=1]: " PRV_NUM
-        PRV_NUM="${PRV_NUM:-1}"
-        if [[ "${PRV_NUM}" =~ ^[0-9]+$ ]] && [ "${PRV_NUM}" -ge 1 ] && [ "${PRV_NUM}" -le "${#PRV_IDS[@]}" ]; then
-            SELECTED_PRV_A="${PRV_IDS[$((PRV_NUM-1))]}"
-            echo "  선택: ${SELECTED_PRV_A} (${PRV_NAMES[$((PRV_NUM-1))]})"
+            SELECTED_PRV_B="${PRV_IDS[$((PRV_B_NUM-1))]}"
             break
         fi
         echo "  ERROR: 유효한 번호를 입력하세요."
@@ -427,9 +407,9 @@ echo "  AMI             : ${AMI_SSM_PATH}"
 echo ""
 echo "  VPC             : ${SELECTED_VPC_ID} (${SELECTED_VPC_NAME})"
 echo "  VPC CIDR        : ${SELECTED_VPC_CIDR}"
-echo "  Public Subnet A : ${SELECTED_PUB_A}"
-echo "  Public Subnet B : ${SELECTED_PUB_B}"
-echo "  Private Subnet  : ${SELECTED_PRV_A}"
+echo "  Private Subnet A: ${SELECTED_PRV_A} (EC2 + 내부 ALB)"
+echo "  Private Subnet B: ${SELECTED_PRV_B} (내부 ALB)"
+echo "  Internet Gateway: ${VPC_IGW} (VPC 오리진 전제 조건)"
 echo ""
 echo "  SSM Endpoints   : ${CREATE_SSM}"
 echo "  CF Prefix List  : ${CF_PREFIX_LIST_ID}"
@@ -456,11 +436,9 @@ output=$(aws cloudformation deploy \
         "CloudFrontPrefixListId=${CF_PREFIX_LIST_ID}" \
         "VpcId=${SELECTED_VPC_ID}" \
         "VpcCIDR=${SELECTED_VPC_CIDR}" \
-        "PublicSubnetA=${SELECTED_PUB_A}" \
-        "PublicSubnetB=${SELECTED_PUB_B}" \
         "PrivateSubnetA=${SELECTED_PRV_A}" \
+        "PrivateSubnetB=${SELECTED_PRV_B}" \
         "InstanceType=${INSTANCE_TYPE}" \
-        "VSCodePassword=${VSCODE_PASSWORD}" \
         "AmazonLinux2023AmiId=${AMI_SSM_PATH}" \
         "CreateSSMEndpoints=${CREATE_SSM}" \
     --region "${AWS_REGION}" 2>&1) || {
@@ -503,7 +481,14 @@ INSTANCE_ID=$(aws cloudformation describe-stacks \
 echo ""
 echo "  접속 URL : ${CF_URL}"
 echo "  SSM 접속 : aws ssm start-session --target ${INSTANCE_ID}"
+
+PASSWORD_COMMAND=$(aws cloudformation describe-stacks \
+    --stack-name "${STACK_NAME}" \
+    --query 'Stacks[0].Outputs[?OutputKey==`PasswordCommand`].OutputValue' \
+    --output text --region "${AWS_REGION}" 2>/dev/null || echo "")
+echo "  비밀번호 조회 (Secrets Manager):"
+echo "    ${PASSWORD_COMMAND}"
 echo ""
-echo "  ※ CloudFront 배포 완료까지 3~5분 소요될 수 있습니다."
+echo "  ※ CloudFront VPC 오리진 생성에 최대 15분, 배포 전파에 3~5분이 소요될 수 있습니다."
 echo "  ※ EC2 UserData 설치 완료까지 추가 5~10분 소요됩니다."
 echo ""

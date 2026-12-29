@@ -55,14 +55,10 @@ Parameters:
     Type: Number
     Description: User number (1-20)
     
-  PublicALBListener:
+  InternalALBListener:
     Type: String
-    Description: ALB Listener ARN
+    Description: Internal ALB Listener ARN (ALB sits in private subnets behind a CloudFront VPC origin)
     
-  CustomHeaderSecret:
-    Type: String
-    Description: Custom header secret value
-
 Resources:
   # Task Definition
   VSCodeTaskDefinition:
@@ -175,17 +171,12 @@ Resources:
   UserListenerRule:
     Type: AWS::ElasticLoadBalancingV2::ListenerRule
     Properties:
-      ListenerArn: !Ref PublicALBListener
+      ListenerArn: !Ref InternalALBListener
       Priority: !Ref UserNumber
       Conditions:
         - Field: path-pattern
           Values:
             - !Sub "/user${UserNumber}*"
-        - Field: http-header
-          HttpHeaderConfig:
-            HttpHeaderName: X-Custom-Secret
-            Values:
-              - !Ref CustomHeaderSecret
       Actions:
         - Type: forward
           TargetGroupArn: !Ref UserTargetGroup

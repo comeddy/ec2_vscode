@@ -1,14 +1,14 @@
 AWSTemplateFormatVersion: '2010-09-09'
-Description: 'Simple Multi-User VSCode Server - Single Service with Dynamic Scaling and CloudFront Prefix List Protection'
+Description: 'Simple Multi-User VSCode Server - Single ECS Service behind CloudFront VPC Origin and an internal ALB'
 
 Metadata:
   DeploymentExample:
     Description: |
-      Deploy with CloudFront Prefix List protection:
+      Deploy (CloudFront -> VPC Origin -> internal ALB in private subnets -> ECS Fargate):
       
       aws cloudformation deploy \
         --stack-name vscode-ecs \
-        --template-file ~/ec2_vscode/vscode_server_ecs.yaml \
+        --template-file ~/ec2_vscode/templates/vscode_server_ecs.yaml \
         --capabilities CAPABILITY_IAM \
         --parameter-overrides \
           CloudFrontPrefixListId=$CF_PREFIX_LIST_ID \
@@ -19,7 +19,8 @@ Metadata:
 Parameters:
   CloudFrontPrefixListId:
     Type: String
-    Description: CloudFront origin-facing managed prefix list ID
+    AllowedPattern: '^pl-[0-9a-f]+$'
+    Description: CloudFront origin-facing managed prefix list ID (com.amazonaws.global.cloudfront.origin-facing). Only source allowed into the internal ALB.
     
   VSCodePassword:
     Type: String
@@ -181,13 +182,14 @@ Resources:
   ALBSG:
     Type: AWS::EC2::SecurityGroup
     Properties:
-      GroupDescription: ALB Security Group
+      GroupDescription: Internal ALB Security Group - HTTP from CloudFront VPC origin only
       VpcId: !Ref VPC
       SecurityGroupIngress:
         - IpProtocol: tcp
           FromPort: 80
           ToPort: 80
           SourcePrefixListId: !Ref CloudFrontPrefixListId
+          Description: HTTP from CloudFront VPC origin (origin-facing prefix list) only
 
   ECSSG:
     Type: AWS::EC2::SecurityGroup
@@ -332,14 +334,18 @@ Resources:
               awslogs-region: !Ref AWS::Region
               awslogs-stream-prefix: vscode
 
-  # ALB
+  # Internal ALB (private subnets) - no public IP, reachable only via the
+  # CloudFront VPC origin
   ALB:
     Type: AWS::ElasticLoadBalancingV2::LoadBalancer
     Properties:
       Type: application
-      Scheme: internet-facing
-      Subnets: [!Ref PublicSubnet1, !Ref PublicSubnet2]
+      Scheme: internal
+      Subnets: [!Ref PrivateSubnet1, !Ref PrivateSubnet2]
       SecurityGroups: [!Ref ALBSG]
+      LoadBalancerAttributes:
+        - Key: routing.http.drop_invalid_header_fields.enabled
+          Value: true
 
   # Target Group with Sticky Sessions
   TargetGroup:
@@ -404,10 +410,6 @@ Resources:
       Conditions:
         - Field: path-pattern
           Values: ["/user*"]
-        - Field: http-header
-          HttpHeaderConfig:
-            HttpHeaderName: X-Custom-Secret
-            Values: [!Sub '${AWS::StackName}-secret']
       Actions:
         - Type: forward
           TargetGroupArn: !Ref TargetGroup
@@ -431,21 +433,37 @@ Resources:
           ContainerPort: 8888
           TargetGroupArn: !Ref TargetGroup
 
-  # CloudFront
+  # CloudFront VPC origin -> internal ALB
+  # CloudFront creates service-managed ENIs in the ALB's private subnets
+  # (security group "CloudFront-VPCOrigins-Service-SG"). Requires an internet
+  # gateway attached to the VPC (marker only). Creation can take up to 15 min.
+  CloudFrontVpcOrigin:
+    Type: AWS::CloudFront::VpcOrigin
+    DependsOn: AttachGateway
+    Properties:
+      VpcOriginEndpointConfig:
+        Name: !Sub '${AWS::StackName}-internal-alb'
+        Arn: !Ref ALB
+        HTTPPort: 80
+        HTTPSPort: 443
+        OriginProtocolPolicy: http-only
+        OriginSSLProtocols:
+          - TLSv1.2
+
+  # CloudFront (the single public entry point)
   CloudFront:
     Type: AWS::CloudFront::Distribution
+    DependsOn: Listener
     Properties:
       DistributionConfig:
         Enabled: true
         Origins:
           - Id: ALB
             DomainName: !GetAtt ALB.DNSName
-            CustomOriginConfig:
-              HTTPPort: 80
-              OriginProtocolPolicy: http-only
-            OriginCustomHeaders:
-              - HeaderName: X-Custom-Secret
-                HeaderValue: !Sub '${AWS::StackName}-secret'
+            VpcOriginConfig:
+              VpcOriginId: !GetAtt CloudFrontVpcOrigin.Id
+              OriginReadTimeout: 60
+              OriginKeepaliveTimeout: 5
         DefaultCacheBehavior:
           TargetOriginId: ALB
           ViewerProtocolPolicy: redirect-to-https
@@ -469,7 +487,7 @@ Outputs:
     Value: !Sub |
       aws cloudformation deploy \
         --stack-name ${AWS::StackName} \
-        --template-file ~/ec2_vscode/vscode_server_ecs.yaml \
+        --template-file ~/ec2_vscode/templates/vscode_server_ecs.yaml \
         --capabilities CAPABILITY_IAM \
         --parameter-overrides \
           CloudFrontPrefixListId=pl-xxxxxxxx \
@@ -482,12 +500,12 @@ Outputs:
     Value: !Sub |
       1. Main Page: https://${CloudFront.DomainName}
       2. VSCode Access: https://${CloudFront.DomainName}/user01 (or any /user* path)
-      3. Password: ${VSCodePassword}
+      3. Password: the password provided at deployment
       4. Containers: ${UserCount} running
       
       Security Protection:
-      - CloudFront Prefix List: Only CloudFront IPs can access ALB
-      - Custom Header: X-Custom-Secret header required
+      - Internal ALB: private subnets only, no public IP or public DNS record
+      - CloudFront VPC Origin: the only path to the ALB (SG allows the CloudFront prefix list only)
       - HTTPS Redirect: All traffic redirected to HTTPS
       
       Persistence Features:

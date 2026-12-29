@@ -1,25 +1,38 @@
-#BUCKET_NAME="my-templates-bucket"
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Network hub VPC (public / private / TGW attach subnets) with VSCode Server - CloudFront -> VPC Origin -> Internal ALB -> Private EC2'
+
+# =============================================================================
+# 1 VPC, 1 NAT GW, 2 AZ, 2 Public Subnet, 2 Private Subnet, 2 TGW Attach Subnet
 #
-## S3 버킷 생성
-#aws s3 mb s3://$BUCKET_NAME --region eu-central-1
+# 구조 / Architecture
+#   User --HTTPS--> CloudFront --VPC Origin--> Internal ALB (private) --8888--> EC2 (private)
 #
-## CloudFormation 템플릿 배포
-# aws cloudformation deploy \
-#  --region eu-central-1 \
-#  --stack-name "VPC01" \
-#  --template-file "~/eu_central_1_VPC01.yaml" \
-#  --s3-bucket "$BUCKET_NAME" \
-#  --capabilities CAPABILITY_NAMED_IAM
-#########################################################################################################
-# 1 VPC, 1 NATGW, 2 AZ, 1 Public RT, 2 Private RT, 2 Publice Subnet, 2 Private Subnet, 2 Attach Subnet  #
-# ap-northeast-2 #
-#########################################################################################################
+# vscode_server_secure.yaml과의 차이 / Differences from vscode_server_secure.yaml
+#   - Transit Gateway 연결용 Attach Subnet 2개와 서브넷 ID Export를 추가로 만듭니다.
+#   - code-server 비밀번호를 파라미터로 받지 않고 Secrets Manager가 생성합니다.
+#     템플릿, 스택 파라미터, UserData, 로그 어디에도 비밀번호가 나타나지 않습니다.
+#   - IMDSv2 필수.
+#
+# 보안 설계 / Security design
+#   - ALB는 internal 스킴이며 Private Subnet에만 있습니다. 인터넷 연결 ALB는 없습니다.
+#   - ALB Security Group 인바운드는 CloudFront origin-facing Prefix List의 TCP 80뿐입니다.
+#   - EC2 Security Group 인바운드는 ALB Security Group의 TCP 8888뿐입니다. SSH(22)는 열지 않습니다.
+#   - EC2 역할은 SSM, CloudWatch Agent, 비밀 1개 읽기 권한만 가집니다. AdministratorAccess 없음.
+#
+# 배포 예 / Deploy
+#   CF_PL=$(aws ec2 describe-managed-prefix-lists \
+#     --query "PrefixLists[?PrefixListName=='com.amazonaws.global.cloudfront.origin-facing'].PrefixListId" \
+#     --output text --region ap-northeast-2)
+#   aws cloudformation deploy --stack-name VPC01 \
+#     --template-file templates/vscode_secure.yml --capabilities CAPABILITY_NAMED_IAM \
+#     --parameter-overrides CloudFrontPrefixListId="$CF_PL" --region ap-northeast-2
+# =============================================================================
 
 Metadata:
   "AWS::CloudFormation::Interface":
     ParameterGroups:
       - Label:
-          default: "VPC Parameters"
+          default: "Network Configuration"
         Parameters:
          - AvailabilityZoneA
          - AvailabilityZoneB
@@ -30,121 +43,91 @@ Metadata:
          - PrivateSubnetBBlock
          - AttachSubnetABlock
          - AttachSubnetBBlock
+      - Label:
+          default: "VSCode Configuration"
+        Parameters:
          - InstanceType
 
-############################################################################################
-############################################################################################
-# Create Parmeters                              ############################################
-############################################################################################
-############################################################################################
-
-################################################################################################
-# Create-Parameters : AZ,VPC CIDR Blcok, Public, Private Subnet Block, InstanceType
-# PublicKey, AMIid
-################################################################################################
-
 Parameters:
+  CloudFrontPrefixListId:
+    Type: String
+    AllowedPattern: '^pl-[0-9a-f]+$'
+    Description: CloudFront origin-facing managed prefix list ID (com.amazonaws.global.cloudfront.origin-facing). Only source allowed into the internal ALB.
   AvailabilityZoneA:
-    Description: "Choose AZ1 for your VPC."
+    Description: "Choose AZ1 for your VPC"
     Type: AWS::EC2::AvailabilityZone::Name
-    Default: "ap-northeast-2a"
+    Default: ap-northeast-2a
+    
   AvailabilityZoneB:
-    Description: "Choose AZ2 for your VPC."
+    Description: "Choose AZ2 for your VPC"
     Type: AWS::EC2::AvailabilityZone::Name
-    Default: "ap-northeast-2b"
+    Default: ap-northeast-2b
 
   VPCCIDRBlock:
     Type: String
-    Default: 10.254.0.0/16
-    Description: "The CIDR range for the VPC. This should be a valid private (RFC 1918) CIDR range."
+    Default: "10.254.0.0/16"
+    Description: "CIDR range for the VPC"
 
   PublicSubnetABlock:
     Type: String
-    Default: 10.254.11.0/24
-    Description: "CidrBlock for AZ A public subnet A within the VPC"
+    Default: "10.254.11.0/24"
+    Description: "CIDR for public subnet A"
 
   PublicSubnetBBlock:
     Type: String
-    Default: 10.254.12.0/24
-    Description: "CidrBlock for AZ B public subnet B within the VPC" 
+    Default: "10.254.12.0/24"
+    Description: "CIDR for public subnet B"
 
   PrivateSubnetABlock:
     Type: String
-    Default: 10.254.21.0/24
-    Description: "CidrBlock for AZ A private subnet A within the VPC"
+    Default: "10.254.21.0/24"
+    Description: "CIDR for private subnet A"
 
   PrivateSubnetBBlock:
     Type: String
-    Default: 10.254.22.0/24
-    Description: "CidrBlock for AZ B private subnet B within the VPC"
- 
+    Default: "10.254.22.0/24"
+    Description: "CIDR for private subnet B"
+
   AttachSubnetABlock:
     Type: String
-    Default: 10.254.251.0/24
-    Description: "CidrBlock for AZ A TGW subnet A within the VPC"
+    Default: "10.254.251.0/24"
+    Description: "CIDR for Transit Gateway attach subnet A"
 
   AttachSubnetBBlock:
     Type: String
-    Default: 10.254.252.0/24
-    Description: "CidrBlock for AZ B TGW subnet B within the VPC"
+    Default: "10.254.252.0/24"
+    Description: "CIDR for Transit Gateway attach subnet B"
 
-  InstanceType1:
+  InstanceType:
     Type: String
-    Default: "m6i.2xlarge"
-    Description: EC2 Instance Type for Basic EC2.
-
-  InstanceType2:
-    Type: String
-    Default: "m6i.8xlarge"
-    Description: EC2 Instance Type for Mgmt EC2.
-
-  InstanceType3:
-    Type: String
-    Default: "c6i.12xlarge"
-    Description: EC2 Instance Type for Performance EC2.
+    Default: m7i.2xlarge
+    Description: "EC2 Instance Type for VSCode Server"
+    AllowedValues:
+      - t4g.xlarge
+      - t4g.2xlarge
+      - t3.large
+      - t3.xlarge
+      - t3.2xlarge
+      - m7g.xlarge
+      - m7g.2xlarge
+      - m7i.xlarge
+      - m7i.2xlarge
 
   AmazonLinux2023AmiId:
-    Type: "AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>"
-    Default: "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-6.1-x86_64"
-
-############################################################################################
-############################################################################################
-# Create Resource                            ###############################################
-############################################################################################
-############################################################################################
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-6.1-x86_64
 
 Resources:
-
-############################################################################################
-############################################################################################
-# Create VPC                                 ###############################################
-############################################################################################
-############################################################################################
-
+  # VPC Configuration
   VPC:
     Type: AWS::EC2::VPC
     Properties:
       CidrBlock: !Ref VPCCIDRBlock
       EnableDnsSupport: true
       EnableDnsHostnames: true
-      InstanceTenancy: default
       Tags:
         - Key: Name
-          Value: !Sub '${AWS::StackName}'
-        - Key: project
-          Value: !Sub '${AWS::StackName}'
-
-
-############################################################################################
-############################################################################################
-# Create IGW                                 ###############################################
-############################################################################################
-############################################################################################
-
-
-###############################################################
-# Create-IGW: Create VPC InternetGateway and VPC Attach #
-###############################################################
+          Value: !Sub '${AWS::StackName}-VPC'
 
   InternetGateway:
     Type: AWS::EC2::InternetGateway
@@ -159,21 +142,10 @@ Resources:
       VpcId: !Ref VPC
       InternetGatewayId: !Ref InternetGateway
 
-############################################################################################
-############################################################################################
-# Create NATGW                               ###############################################
-############################################################################################
-############################################################################################
-
-
-#############################################################
-# Create-NATGW: Create VPC NATGateway and PublicSubnet Assign
-#############################################################
-
+  # NAT Gateway
   NatGatewayEIP:
-    DependsOn:
-    - AttachGateway
-    Type: 'AWS::EC2::EIP'
+    DependsOn: AttachGateway
+    Type: AWS::EC2::EIP
     Properties:
       Domain: vpc
       Tags:
@@ -181,39 +153,25 @@ Resources:
           Value: !Sub '${AWS::StackName}-NATGW-EIP'
 
   NatGateway:
-    DependsOn:
-    - NatGatewayEIP
-    - PublicSubnetA
-    - AttachGateway
     Type: AWS::EC2::NatGateway
     Properties:
-      AllocationId: !GetAtt 'NatGatewayEIP.AllocationId'
+      AllocationId: !GetAtt NatGatewayEIP.AllocationId
       SubnetId: !Ref PublicSubnetA
       Tags:
-      - Key: Name
-        Value: !Sub '${AWS::StackName}-NATGW'
-############################################################################################
-############################################################################################
-# Create Subnets and RouteTables              ###############################################
-############################################################################################
-############################################################################################
+        - Key: Name
+          Value: !Sub '${AWS::StackName}-NATGW'
 
-####################################################
-# Create-Public-Subnet: VPC Public_Subnet_a,b #
-####################################################
-
+  # Public Subnets
   PublicSubnetA:
     Type: AWS::EC2::Subnet
     Properties:
       VpcId: !Ref VPC
       CidrBlock: !Ref PublicSubnetABlock
       AvailabilityZone: !Ref AvailabilityZoneA
-      MapPublicIpOnLaunch: true
+      MapPublicIpOnLaunch: false
       Tags:
         - Key: Name
           Value: !Sub '${AWS::StackName}-PublicSubnetA'
-        - Key: kubernetes.io/role/elb
-          Value: 1
 
   PublicSubnetB:
     Type: AWS::EC2::Subnet
@@ -221,18 +179,12 @@ Resources:
       VpcId: !Ref VPC
       CidrBlock: !Ref PublicSubnetBBlock
       AvailabilityZone: !Ref AvailabilityZoneB
-      MapPublicIpOnLaunch: true
+      MapPublicIpOnLaunch: false
       Tags:
         - Key: Name
           Value: !Sub '${AWS::StackName}-PublicSubnetB'
-        - Key: kubernetes.io/role/elb
-          Value: 1
 
-################################################
-# Create-RouteTable: Public Route Table        #
-################################################
-
-  PublicSubnetRouteTable:
+  PublicRouteTable:
     Type: AWS::EC2::RouteTable
     Properties:
       VpcId: !Ref VPC
@@ -244,30 +196,23 @@ Resources:
     DependsOn: AttachGateway
     Type: AWS::EC2::Route
     Properties:
-      RouteTableId: !Ref PublicSubnetRouteTable
+      RouteTableId: !Ref PublicRouteTable
       DestinationCidrBlock: 0.0.0.0/0
       GatewayId: !Ref InternetGateway
 
-######################################################################################################
-# Associate-Publice-RouteTable: VPC Public Subnet a,b Accsociate VPC Public Subnet Route Table       #
-######################################################################################################
-
-  PublicSubnetRouteTableAAssociation:
+  PublicSubnetARouteTableAssociation:
     Type: AWS::EC2::SubnetRouteTableAssociation
     Properties:
       SubnetId: !Ref PublicSubnetA
-      RouteTableId: !Ref PublicSubnetRouteTable
+      RouteTableId: !Ref PublicRouteTable
 
-  PublicSubnetRouteTableBAssociation:
+  PublicSubnetBRouteTableAssociation:
     Type: AWS::EC2::SubnetRouteTableAssociation
     Properties:
       SubnetId: !Ref PublicSubnetB
-      RouteTableId: !Ref PublicSubnetRouteTable
+      RouteTableId: !Ref PublicRouteTable
 
-#############################################################
-# Create-Private-Subnet: Create VPC Private_Subnet_a,b      #
-#############################################################
-
+  # Private Subnets
   PrivateSubnetA:
     Type: AWS::EC2::Subnet
     Properties:
@@ -278,8 +223,6 @@ Resources:
       Tags:
         - Key: Name
           Value: !Sub '${AWS::StackName}-PrivateSubnetA'
-        - Key: kubernetes.io/role/internal-elb
-          Value: 1
 
   PrivateSubnetB:
     Type: AWS::EC2::Subnet
@@ -291,69 +234,50 @@ Resources:
       Tags:
         - Key: Name
           Value: !Sub '${AWS::StackName}-PrivateSubnetB'
-        - Key: kubernetes.io/role/internal-elb
-          Value: 1
 
-#####################################################################
-# Create-Private-RouteTable: Create VPC_Private_RouteTable_a,b      #
-#####################################################################
-  PrivateSubnetARouteTable:
+  PrivateRouteTableA:
     Type: AWS::EC2::RouteTable
     Properties:
       VpcId: !Ref VPC
       Tags:
         - Key: Name
-          Value: !Sub '${AWS::StackName}-Private-Subnet-A-RT'
+          Value: !Sub '${AWS::StackName}-PrivateRT-A'
 
-  PrivateSubnetBRouteTable:
+  PrivateRouteTableB:
     Type: AWS::EC2::RouteTable
     Properties:
       VpcId: !Ref VPC
       Tags:
         - Key: Name
-          Value: !Sub '${AWS::StackName}-Private-Subnet-B-RT'
+          Value: !Sub '${AWS::StackName}-PrivateRT-B'
 
-  PrivateSubnetARoute1:
-    DependsOn:
-    - AttachGateway
-    - NatGateway
+  PrivateRouteA:
     Type: AWS::EC2::Route
     Properties:
-      RouteTableId: !Ref PrivateSubnetARouteTable
+      RouteTableId: !Ref PrivateRouteTableA
       DestinationCidrBlock: 0.0.0.0/0
       NatGatewayId: !Ref NatGateway
 
-  PrivateSubnetBRoute1:
-    DependsOn:
-    - AttachGateway
-    - NatGateway
+  PrivateRouteB:
     Type: AWS::EC2::Route
     Properties:
-      RouteTableId: !Ref PrivateSubnetBRouteTable
+      RouteTableId: !Ref PrivateRouteTableB
       DestinationCidrBlock: 0.0.0.0/0
       NatGatewayId: !Ref NatGateway
-
-
-################################################################################################
-# Associate-Private-RouteTable: VPC_Private_Subnet_a,b Accsociate VPC_Private_RouteTable #
-################################################################################################
 
   PrivateSubnetARouteTableAssociation:
     Type: AWS::EC2::SubnetRouteTableAssociation
     Properties:
-      SubnetId: !Ref PrivateSubnetA   
-      RouteTableId: !Ref PrivateSubnetARouteTable
+      SubnetId: !Ref PrivateSubnetA
+      RouteTableId: !Ref PrivateRouteTableA
 
   PrivateSubnetBRouteTableAssociation:
     Type: AWS::EC2::SubnetRouteTableAssociation
     Properties:
       SubnetId: !Ref PrivateSubnetB
-      RouteTableId: !Ref PrivateSubnetBRouteTable
+      RouteTableId: !Ref PrivateRouteTableB
 
-#############################################################
-# CreateAttachSubnet: Create VPC TGW_Subnet_a,b #
-#############################################################
-
+  # Transit Gateway attach subnets (no workloads; exported for a TGW attachment)
   AttachSubnetA:
     Type: AWS::EC2::Subnet
     Properties:
@@ -376,17 +300,13 @@ Resources:
         - Key: Name
           Value: !Sub '${AWS::StackName}-AttachSubnetB'
 
-#####################################################################
-# CreateCloudWANRouteTable: Create VPC_CloudWAN_RouteTable_a,b #
-#####################################################################
-
   AttachSubnetARouteTable:
     Type: AWS::EC2::RouteTable
     Properties:
       VpcId: !Ref VPC
       Tags:
         - Key: Name
-          Value: !Sub '${AWS::StackName}AttachSubnet-A-RT'
+          Value: !Sub '${AWS::StackName}-AttachSubnet-A-RT'
 
   AttachSubnetBRouteTable:
     Type: AWS::EC2::RouteTable
@@ -394,37 +314,26 @@ Resources:
       VpcId: !Ref VPC
       Tags:
         - Key: Name
-          Value: !Sub '${AWS::StackName}AttachSubnet-B-RT'
- 
-  AttachSubnetARoute1:
-    DependsOn:
-    - AttachGateway
-    - NatGateway
+          Value: !Sub '${AWS::StackName}-AttachSubnet-B-RT'
+
+  AttachSubnetARoute:
     Type: AWS::EC2::Route
     Properties:
       RouteTableId: !Ref AttachSubnetARouteTable
       DestinationCidrBlock: 0.0.0.0/0
       NatGatewayId: !Ref NatGateway
 
-  AttachSubnetBRoute1:
-    DependsOn:
-    - AttachGateway
-    - NatGateway
+  AttachSubnetBRoute:
     Type: AWS::EC2::Route
     Properties:
       RouteTableId: !Ref AttachSubnetBRouteTable
       DestinationCidrBlock: 0.0.0.0/0
       NatGatewayId: !Ref NatGateway
-      
-      
-################################################################################################
-# AssociateCloudWANRouteTable: VPC_CloudWAN_Subnet_a,b Accsociate VPC_CloudWAN_RouteTable #
-################################################################################################
 
   AttachSubnetARouteTableAssociation:
     Type: AWS::EC2::SubnetRouteTableAssociation
     Properties:
-      SubnetId: !Ref AttachSubnetA   
+      SubnetId: !Ref AttachSubnetA
       RouteTableId: !Ref AttachSubnetARouteTable
 
   AttachSubnetBRouteTableAssociation:
@@ -433,515 +342,572 @@ Resources:
       SubnetId: !Ref AttachSubnetB
       RouteTableId: !Ref AttachSubnetBRouteTable
 
-
-############################################################################################
-############################################################################################
-# Create Security Groups                            ########################################
-############################################################################################
-############################################################################################
-
-
-###############################################################################
-# Create-Security-Group: Public EC2 Security Groups #
-###############################################################################
-
-  PublicEC2SG:
+  # Security Groups
+  # The only way into the internal ALB is CloudFront, arriving through the
+  # VPC origin ENIs. No 0.0.0.0/0 and no VPC CIDR rule.
+  InternalALBSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
-      GroupDescription: Open-up ports for ICMP and SSH,HTTP/S from All network
-      GroupName:  PublicEC2SG
-      VpcId: !Ref VPC
-      SecurityGroupIngress:
-        - IpProtocol: icmp
-          CidrIp: 0.0.0.0/0
-          FromPort: "-1"
-          ToPort: "-1"
-        - IpProtocol: tcp
-          CidrIp: 0.0.0.0/0
-          FromPort: "22"
-          ToPort: "22"
-        - IpProtocol: tcp
-          CidrIp: 0.0.0.0/0
-          FromPort: "80"
-          ToPort: "80"
-        - IpProtocol: tcp
-          CidrIp: 0.0.0.0/0
-          FromPort: "443"
-          ToPort: "443"
-      Tags:
-        - Key: Name
-          Value: !Sub '${AWS::StackName}-PublicSG'
-
-###############################################################################
-# Create-Security-Group: Private EC2 Security Groups #
-###############################################################################
-
-  PrivateEC2SG:
-    Type: AWS::EC2::SecurityGroup
-    Properties:
-      GroupDescription: Open-up ports for ICMP and SSH,HTTP/S from All network
-      GroupName: PrivateEC2SG
-      VpcId: !Ref VPC
-      SecurityGroupIngress:
-        - IpProtocol: icmp
-          CidrIp: 0.0.0.0/0
-          FromPort: "-1"
-          ToPort: "-1"
-        - IpProtocol: tcp
-          CidrIp: 0.0.0.0/0
-          FromPort: "22"
-          ToPort: "22"
-        - IpProtocol: tcp
-          CidrIp: 0.0.0.0/0
-          FromPort: "80"
-          ToPort: "80"
-        - IpProtocol: tcp
-          CidrIp: 0.0.0.0/0
-          FromPort: "443"
-          ToPort: "443"
-      Tags:
-        - Key: Name
-          Value: !Sub '${AWS::StackName}-PrivateSG'
-
-###############################################################################
-# Create-Security-Group: ALB Security Groups #
-###############################################################################
-
-  ALBSecurityGroup:
-    Type: AWS::EC2::SecurityGroup
-    Properties:
-      GroupDescription: Open-up ports for HTTP/S from All network
-      GroupName:  ALBSecurityGroup
+      GroupDescription: "Security group for internal ALB - HTTP from CloudFront VPC origin only"
+      GroupName: !Sub '${AWS::StackName}-Internal-ALB-SG'
       VpcId: !Ref VPC
       SecurityGroupIngress:
         - IpProtocol: tcp
-          CidrIp: 0.0.0.0/0
-          FromPort: "80"
-          ToPort: "80"
-        - IpProtocol: tcp
-          CidrIp: 0.0.0.0/0
-          FromPort: "443"
-          ToPort: "443"
+          FromPort: 80
+          ToPort: 80
+          SourcePrefixListId: !Ref CloudFrontPrefixListId
+          Description: "HTTP from CloudFront VPC origin (origin-facing prefix list) only"
       Tags:
         - Key: Name
-          Value: !Sub '${AWS::StackName}-ALB-SG'
-###############################################################################
-# Create-Security-Group: System Manager Security Groups #
-###############################################################################
+          Value: !Sub '${AWS::StackName}-Internal-ALB-SG'
 
-  SSMSG:
-    Type: AWS::EC2::SecurityGroup
-    Properties:
-      GroupDescription: Open-up ports for HTTP/S from All network
-      GroupName: SSMSG
-      VpcId: !Ref VPC
-      SecurityGroupIngress:
-        - IpProtocol: tcp
-          CidrIp: 0.0.0.0/0
-          FromPort: "80"
-          ToPort: "80"
-        - IpProtocol: tcp
-          CidrIp: 0.0.0.0/0
-          FromPort: "443"
-          ToPort: "443"
-      Tags:
-        - Key: Name
-          Value: !Sub '${AWS::StackName}-SSMSG'
-
-
-############################################################################################
-############################################################################################
-# Create IAM Role                                   ########################################
-############################################################################################
-############################################################################################
-
-
-##########################################
-# Create-VSCode-EC2Role: Create EC2 ServerRole  #
-##########################################
-
-  ServerRoleVSCode:
-    Type: AWS::IAM::Role
-    Properties:
-      RoleName: !Sub '${AWS::StackName}-SSMRole'
-      Path: "/"
-      ManagedPolicyArns:
-        - "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
-        - "arn:aws:iam::aws:policy/AdministratorAccess"
-      AssumeRolePolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Effect: Allow
-            Principal:
-              Service:
-                - ec2.amazonaws.com
-            Action:
-              - sts:AssumeRole
-
-  InstanceProfileVSCode:
-    Type: AWS::IAM::InstanceProfile
-    Properties:
-      Path: "/"
-      Roles: 
-        - Ref: ServerRoleVSCode
-
-
-############################################################################################
-############################################################################################
-# Create ELB                                 ###############################################
-############################################################################################
-############################################################################################
-
-## https://docs.aws.amazon.com/ko_kr/AWSCloudFormation/latest/UserGuide/aws-resource-elasticloadbalancingv2-loadbalancer.html
-######################################################################
-# Create Internet-facing ALB (InternetALB1) and Listener
-######################################################################
-  InternetALB1: 
-    Type: "AWS::ElasticLoadBalancingV2::LoadBalancer"
-    Properties: 
-      Name: !Sub "${AWS::StackName}-InternetALB1"
-      Tags: 
-        - Key: Name
-          Value: !Sub "${AWS::StackName}-InternetALB1"
-      Scheme: "internet-facing"
-      LoadBalancerAttributes: 
-        - Key: "deletion_protection.enabled"
-          Value: false
-        - Key: "idle_timeout.timeout_seconds"
-          Value: 60
-      SecurityGroups:
-        - !Ref ALBSecurityGroup
-      Subnets: 
-        - Ref: PublicSubnetA
-        - Ref: PublicSubnetB
-      Type: application 
-
-  ALBPrivateListener1: 
-    Type: "AWS::ElasticLoadBalancingV2::Listener"
-    Properties: 
-      DefaultActions: 
-        - TargetGroupArn: !Ref ALBPrivateTargetGroup1
-          Type: forward
-      LoadBalancerArn: !Ref InternetALB1
-      Port: 80
-      Protocol: HTTP
-
-######################################################################
-# Target Group for VSCode in Private Subnet (port 8888)
-######################################################################
-  ALBPrivateTargetGroup1: 
-    Type: "AWS::ElasticLoadBalancingV2::TargetGroup"
-    Properties: 
-      VpcId: !Ref VPC
-      Name: !Sub "${AWS::StackName}-ALB-PrivateTargetGroup1"
-      Protocol: HTTP
-      Port: 8888  # VSCode Server listens on 8888
-      HealthCheckProtocol: HTTP
-      HealthCheckPath: "/"
-      HealthCheckPort: "8888"
-      HealthyThresholdCount: 3
-      UnhealthyThresholdCount: 2
-      HealthCheckTimeoutSeconds: 5
-      HealthCheckIntervalSeconds: 30
-      Matcher: 
-        HttpCode: 200
-      Tags: 
-        - Key: Name
-          Value: !Sub "${AWS::StackName}-ALB-PrivateTargetGroup1"
-      TargetGroupAttributes: 
-        - Key: "deregistration_delay.timeout_seconds"
-          Value: 300
-        - Key: "stickiness.enabled"
-          Value: false
-      Targets: 
-        - Id: !Ref VSCodeServer
-          Port: 8888
-
-######################################################################
-# Security Group Example (VSCode SG)
-######################################################################
   VSCodeSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
-      GroupDescription: Allow ALB to access VSCode port
+      GroupDescription: "Security group for VSCode Server"
+      GroupName: !Sub '${AWS::StackName}-VSCode-SG'
       VpcId: !Ref VPC
       SecurityGroupIngress:
         - IpProtocol: tcp
           FromPort: 8888
           ToPort: 8888
-          SourceSecurityGroupId: !Ref ALBSecurityGroup
-
-######################################################################
-# Internal ALB for Private-only Access (ALB → EC2:8888)
-######################################################################
-  PrivateALB1: 
-    Type: "AWS::ElasticLoadBalancingV2::LoadBalancer"
-    Properties: 
-      Name: !Sub "${AWS::StackName}-PrivateALB1"
-      Tags: 
+          SourceSecurityGroupId: !Ref InternalALBSecurityGroup
+          Description: "VSCode port from internal ALB only"
+      Tags:
         - Key: Name
-          Value: !Sub "${AWS::StackName}-PrivateALB1"
-      Scheme: "internal"
-      LoadBalancerAttributes: 
-        - Key: "deletion_protection.enabled"
-          Value: false
-        - Key: "idle_timeout.timeout_seconds"
-          Value: 60
-      SecurityGroups:
-        - !Ref ALBSecurityGroup
-      Subnets: 
-        - Ref: PrivateSubnetA
-        - Ref: PrivateSubnetB
-      Type: application
+          Value: !Sub '${AWS::StackName}-VSCode-SG'
 
-  ALBPrivateListener2: 
-    Type: "AWS::ElasticLoadBalancingV2::Listener"
-    Properties: 
-      LoadBalancerArn: !Ref PrivateALB1
-      Port: 80
-      Protocol: HTTP
-      DefaultActions: 
-        - Type: forward
-          TargetGroupArn: !Ref ALBPrivateTargetGroup2
-
-  ALBPrivateTargetGroup2: 
-    Type: "AWS::ElasticLoadBalancingV2::TargetGroup"
-    Properties: 
-      VpcId: !Ref VPC
-      Name: !Sub "${AWS::StackName}-ALB-PrivateTargetGroup2"
-      Protocol: HTTP
-      Port: 8888
-      HealthCheckProtocol: HTTP
-      HealthCheckPath: "/"
-      HealthCheckPort: "8888"
-      HealthyThresholdCount: 3
-      UnhealthyThresholdCount: 2
-      HealthCheckTimeoutSeconds: 5
-      HealthCheckIntervalSeconds: 30
-      Matcher: 
-        HttpCode: 200
-      Tags: 
-        - Key: Name
-          Value: !Sub "${AWS::StackName}-ALB-PrivateTargetGroup2"
-      TargetGroupAttributes: 
-        - Key: "deregistration_delay.timeout_seconds"
-          Value: 300
-        - Key: "stickiness.enabled"
-          Value: false
-      Targets: 
-        - Id: !Ref VSCodeServer
-          Port: 8888
-
-######################################################################
-# EC2 보안 그룹 (8888 포트 ALB에서만 접근 허용)
-######################################################################
-  VSCodeSecurityGroup:
+  SSMSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
-      GroupDescription: Allow ALB to access port 8888
+      GroupDescription: "Security group for SSM endpoints"
+      GroupName: !Sub '${AWS::StackName}-SSM-SG'
       VpcId: !Ref VPC
       SecurityGroupIngress:
-        - IpProtocol: tcp
-          FromPort: 8888
-          ToPort: 8888
-          SourceSecurityGroupId: !Ref ALBSecurityGroup
-
-  VSCodeEC2SecurityGroup:
-    Type: 'AWS::EC2::SecurityGroup'
-    Properties:
-      GroupDescription: Enable SSH, HTTP, and HTTPS access
-      VpcId: !Ref VPC
-      SecurityGroupIngress:
-        - IpProtocol: icmp
-          CidrIp: 0.0.0.0/0
-          FromPort: -1
-          ToPort: -1
-        - IpProtocol: tcp
-          FromPort: 22
-          ToPort: 22
-          CidrIp: 0.0.0.0/0
         - IpProtocol: tcp
           FromPort: 443
           ToPort: 443
-          CidrIp: 0.0.0.0/0
-        - IpProtocol: tcp
-          FromPort: 8888
-          ToPort: 8888
-          CidrIp: 0.0.0.0/0
-############################################################################################
-############################################################################################
-# Create EndPoint                                ###########################################
-############################################################################################
-############################################################################################
+          CidrIp: !Ref VPCCIDRBlock
+          Description: "HTTPS from VPC"
+      Tags:
+        - Key: Name
+          Value: !Sub '${AWS::StackName}-SSM-SG'
 
-
-######################################################################
-# Create-System-Manager-Endpoint: Create VPC SystemManager Endpoint #
-######################################################################
-
+  # VPC Endpoints for SSM
   SSMEndpoint:
     Type: AWS::EC2::VPCEndpoint
     Properties:
       VpcId: !Ref VPC
       ServiceName: !Sub "com.amazonaws.${AWS::Region}.ssm"
       VpcEndpointType: Interface
-      PrivateDnsEnabled: True
-      SubnetIds: 
-        - Ref: PrivateSubnetA
-        - Ref: PrivateSubnetB
+      PrivateDnsEnabled: true
+      SubnetIds:
+        - !Ref PrivateSubnetA
+        - !Ref PrivateSubnetB
       SecurityGroupIds:
-        - Ref: SSMSG
+        - !Ref SSMSecurityGroup
 
-  SSMMEndpoint:
+  SSMMessagesEndpoint:
     Type: AWS::EC2::VPCEndpoint
     Properties:
       VpcId: !Ref VPC
       ServiceName: !Sub "com.amazonaws.${AWS::Region}.ssmmessages"
       VpcEndpointType: Interface
-      PrivateDnsEnabled: True
-      SubnetIds: 
-        - Ref: PrivateSubnetA
-        - Ref: PrivateSubnetB
+      PrivateDnsEnabled: true
+      SubnetIds:
+        - !Ref PrivateSubnetA
+        - !Ref PrivateSubnetB
       SecurityGroupIds:
-        - Ref: SSMSG
+        - !Ref SSMSecurityGroup
 
-############################################################################################
-############################################################################################
-# Create EC2                                 ###############################################
-############################################################################################
-############################################################################################
-
-##############################################
-# Create-VSCode-EC2 #
-##############################################
-  VSCodeServer:
-    Type: 'AWS::EC2::Instance'
+  EC2MessagesEndpoint:
+    Type: AWS::EC2::VPCEndpoint
     Properties:
-      InstanceType: !Ref InstanceType1
+      VpcId: !Ref VPC
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.ec2messages"
+      VpcEndpointType: Interface
+      PrivateDnsEnabled: true
+      SubnetIds:
+        - !Ref PrivateSubnetA
+        - !Ref PrivateSubnetB
+      SecurityGroupIds:
+        - !Ref SSMSecurityGroup
+
+  # code-server password: generated here, read by the instance at boot.
+  # Retrieve it with the command in the PasswordCommand output.
+  VSCodePasswordSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: !Sub 'code-server password for stack ${AWS::StackName}'
+      GenerateSecretString:
+        PasswordLength: 24
+        ExcludePunctuation: true
+
+  # IAM Role for EC2
+  VSCodeServerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${AWS::StackName}-VSCode-Role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+        - arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy
+      Policies:
+        - PolicyName: ReadVSCodePassword
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref VSCodePasswordSecret
+      Tags:
+        - Key: Name
+          Value: !Sub '${AWS::StackName}-VSCode-Role'
+
+  VSCodeInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles:
+        - !Ref VSCodeServerRole
+
+  # VSCode Server EC2 Instance
+  VSCodeServer:
+    Type: AWS::EC2::Instance
+    DependsOn:
+      - SSMEndpoint
+      - SSMMessagesEndpoint
+      - EC2MessagesEndpoint
+    Properties:
+      InstanceType: !Ref InstanceType
+      PrivateIpAddress: 10.254.21.101
       ImageId: !Ref AmazonLinux2023AmiId
-      IamInstanceProfile: !Ref InstanceProfileVSCode
-      NetworkInterfaces:
-        - AssociatePublicIpAddress: false
-          SubnetId: !Ref PrivateSubnetA
-          PrivateIpAddress: 10.254.21.254
-          DeviceIndex: 0
-          GroupSet:
-            - !Ref VSCodeEC2SecurityGroup
-      # 루트 볼륨 크기 및 타입 설정 / Set root volume size and type
+      IamInstanceProfile: !Ref VSCodeInstanceProfile
+      SubnetId: !Ref PrivateSubnetA
+      SecurityGroupIds:
+        - !Ref VSCodeSecurityGroup
+      MetadataOptions:
+        HttpEndpoint: enabled
+        HttpTokens: required
+        # 2 hops so containers started by Docker on this host can still use IMDSv2
+        HttpPutResponseHopLimit: 2
       BlockDeviceMappings:
         - DeviceName: /dev/xvda
           Ebs:
-            VolumeSize: 50  # 20GB
+            VolumeSize: 100
             VolumeType: gp3
-      # EC2 인스턴스 초기화 스크립트 / EC2 instance initialization script
+            Encrypted: true
       UserData:
-        'Fn::Base64': !Sub |
+        Fn::Base64: !Sub |
           #!/bin/bash
-          # AWS CLI 최신 버전 설치 / Install the latest version of AWS CLI
-          curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip"
+          # Do not add "set -x": this script handles the code-server password.
+          set -euo pipefail
+          
+          # Log all output
+          exec > >(tee /var/log/user-data.log) 2>&1
+          
+          echo "Starting user-data script at $(date)"
+          
+          # System update with conflict resolution
+          dnf update -y --allowerasing
+          
+          # Install required packages with conflict resolution
+          dnf install -y --allowerasing curl jq tar gzip python3
+
+          # Install pip3 and Python packages
+          dnf install -y python3-pip
+          pip3 install boto3 click bedrock-agentcore
+
+          # Install development tools (required for native npm modules on ARM64)
+          dnf groupinstall -y "Development Tools" || dnf install -y gcc gcc-c++ make || echo "[WARN] Development Tools install failed"
+
+          # Install Node.js 20
+          wget -qO- https://rpm.nodesource.com/setup_20.x | bash - || echo "[WARN] NodeSource setup failed"
+          dnf install -y nodejs || echo "[WARN] nodejs install via dnf failed"
+
+          # Fallback: install Node.js via fnm if not available
+          if ! command -v node &>/dev/null || [ "$(node -v | cut -d. -f1 | tr -d 'v')" -lt 20 ]; then
+            echo "Installing Node.js 20 via fnm (fallback)..."
+            curl -fsSL https://fnm.vercel.app/install | bash
+            export FNM_DIR="/root/.local/share/fnm"
+            export PATH="$FNM_DIR:$PATH"
+            eval "$(fnm env)"
+            fnm install 20
+            fnm use 20
+            ln -sf "$(which node)" /usr/local/bin/node
+            ln -sf "$(which npm)" /usr/local/bin/npm
+            ln -sf "$(which npx)" /usr/local/bin/npx
+            echo "Node.js installed via fnm: $(node -v)"
+          fi
+          echo "Node.js version: $(node -v), npm version: $(npm -v)"
+          
+          # Install AWS CLI v2
+          wget "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -O "awscliv2.zip"
           unzip awscliv2.zip
-          sudo ./aws/install
-          # SSM 플러그인 설치 / Install SSM Plugin
-          sudo yum install -y https://s3.amazonaws.com/session-manager-downloads/plugin/latest/linux_64bit/session-manager-plugin.rpm
-          # 개발 도구 및 기타 필수 패키지 설치 / Install development tools and other necessary packages
-          yum update -y || dnf update -y
-          yum install -y git || dnf install -y git
-          yum groupinstall -y "Development Tools" || dnf groupinstall -y "Development Tools"
-          curl -sL https://rpm.nodesource.com/setup_20.x | bash -
-          yum install -y nodejs-20.10.0 || dnf install -y nodejs-20.10.0
-          # jq 설치 / Install jq
-          yum install -y jq || dnf install -y jq
-          # VS Code Server 설치 / Install VS Code Server
-          # wget https://github.com/coder/code-server/releases/download/v4.126.0/code-server-4.126.0-linux-amd64.tar.gz
-          # tar -xzf code-server-4.126.0-linux-amd64.tar.gz
-          # mv code-server-4.126.0-linux-amd64 /usr/local/lib/code-server
-          # ln -s /usr/local/lib/code-server/bin/code-server /usr/local/bin/code-server
-          wget https://github.com/coder/code-server/releases/download/v4.126.0/code-server-4.126.0-linux-amd64.tar.gz
-          tar -xzf code-server-4.126.0-linux-amd64.tar.gz
-          mv code-server-4.126.0-linux-amd64 /usr/local/lib/code-server
-          ln -sf /usr/local/lib/code-server/bin/code-server /usr/local/bin/code-server
-          # VS Code Server 설정 / Configure VS Code Server
-          mkdir -p /home/ec2-user/.config/code-server
-          cat <<EOF > /home/ec2-user/.config/code-server/config.yaml
+          ./aws/install
+          rm -rf aws awscliv2.zip
+          
+          # Install SSM Plugin
+          dnf install -y https://s3.amazonaws.com/session-manager-downloads/plugin/latest/linux_64bit/session-manager-plugin.rpm
+
+          # Install Docker
+          dnf install -y docker
+          systemctl enable docker
+          systemctl start docker
+          usermod -aG docker ec2-user
+          echo "Docker installed: $(docker --version)" >> /var/log/user-data.log
+
+          # Install uv package manager
+          wget -qO- https://astral.sh/uv/install.sh | sh
+          
+          # Install code-server v4.126.0
+          cd /tmp
+          if wget https://github.com/coder/code-server/releases/download/v4.126.0/code-server-4.126.0-linux-amd64.tar.gz; then
+            tar -xzf code-server-4.126.0-linux-amd64.tar.gz
+            mv code-server-4.126.0-linux-amd64 /usr/local/lib/code-server
+            ln -sf /usr/local/lib/code-server/bin/code-server /usr/local/bin/code-server
+            rm code-server-4.126.0-linux-amd64.tar.gz
+            echo "code-server installed successfully"
+          else
+            echo "ERROR: code-server download failed"
+            exit 1
+          fi
+          
+          # Configure code-server
+          # Password: generated by Secrets Manager and read with the instance role.
+          # It is never written to the template, stack parameters, UserData or this log.
+          VSCODE_PASSWORD=$(aws secretsmanager get-secret-value \
+            --secret-id "${VSCodePasswordSecret}" --region "${AWS::Region}" \
+            --query SecretString --output text)
+          install -d -m 700 -o ec2-user -g ec2-user /home/ec2-user/.config /home/ec2-user/.config/code-server
+          (
+            umask 077
+            cat > /home/ec2-user/.config/code-server/config.yaml <<EOF
           bind-addr: 0.0.0.0:8888
-          auth: none
+          auth: password
+          password: "$VSCODE_PASSWORD"
           cert: false
           EOF
-          chown -R ec2-user:ec2-user /home/ec2-user/.config
-          # VS Code Server 서비스 구성 / Configure VS Code Server service
-          cat <<EOF > /etc/systemd/system/code-server.service
+          )
+          unset VSCODE_PASSWORD
+          chown ec2-user:ec2-user /home/ec2-user/.config/code-server/config.yaml
+          
+          # Create systemd service
+          cat > /etc/systemd/system/code-server.service <<EOF
           [Unit]
-          Description=VS Code Server
+          Description=code-server
           After=network.target
+          
           [Service]
           Type=simple
           User=ec2-user
+          WorkingDirectory=/home/ec2-user
           ExecStart=/usr/local/bin/code-server --config /home/ec2-user/.config/code-server/config.yaml
           Restart=always
+          RestartSec=10
+          
           [Install]
           WantedBy=multi-user.target
           EOF
+          
+          # Enable and start service
           systemctl daemon-reload
           systemctl enable code-server
           systemctl start code-server
+          
+          # Install CloudWatch agent
+          wget https://s3.amazonaws.com/amazoncloudwatch-agent/amazon_linux/amd64/latest/amazon-cloudwatch-agent.rpm || echo "[WARN] CloudWatch agent download failed"
+          if [ -f amazon-cloudwatch-agent.rpm ]; then
+            rpm -U ./amazon-cloudwatch-agent.rpm || echo "[WARN] CloudWatch agent install failed"
+            rm -f amazon-cloudwatch-agent.rpm
+          fi
+          
+          # Install kiro-cli
+          cd /home/ec2-user
+          if curl --proto '=https' --tlsv1.2 -sSf \
+            'https://desktop-release.q.us-east-1.amazonaws.com/latest/kirocli-x86_64-linux.zip' \
+            -o 'kirocli.zip'; then
+            unzip -q kirocli.zip
+            if [ -d "kirocli/bin" ]; then
+              chmod +x kirocli/bin/*
+              cp kirocli/bin/* /usr/local/bin/
+              rm -rf kirocli kirocli.zip
+              echo "kiro-cli installed successfully"
+              
+              # Test kiro-cli execution
+              sudo -u ec2-user /usr/local/bin/kiro-cli --version || echo "kiro-cli version check failed"
+            else
+              echo "WARNING: kirocli/bin directory not found"
+              ls -la
+            fi
+          else
+            echo "WARNING: kiro-cli download failed"
+          fi
+          
+          # Install Claude Code via npm (retry once on failure)
+          npm install -g @anthropic-ai/claude-code || {
+            echo "[WARN] Claude Code CLI install failed, retrying in 10s..."
+            sleep 10
+            npm install -g @anthropic-ai/claude-code || echo "[WARN] Claude Code CLI install failed after retry"
+          }
+
+          # Ensure claude CLI is accessible system-wide (fnm puts global bins outside PATH)
+          NPM_PREFIX="$(npm prefix -g 2>/dev/null)"
+          if [ -n "$NPM_PREFIX" ] && [ -f "$NPM_PREFIX/bin/claude" ] && ! command -v claude &>/dev/null; then
+            ln -sf "$NPM_PREFIX/bin/claude" /usr/local/bin/claude
+            echo "Claude CLI symlinked: $NPM_PREFIX/bin/claude -> /usr/local/bin/claude"
+          fi
+
+          # Install Claude Code extension for code-server (Open VSX)
+          sudo -u ec2-user /usr/local/bin/code-server --install-extension Anthropic.claude-code || {
+            echo "[WARN] Extension install via gallery failed, trying VSIX direct download..."
+            VSIX_URL=$(curl -s "https://open-vsx.org/api/Anthropic/claude-code/latest" | python3 -c "import sys,json; print(json.load(sys.stdin).get('files',{}).get('download',''))" 2>/dev/null || echo "")
+            if [ -n "$VSIX_URL" ]; then
+              curl -sL "$VSIX_URL" -o /tmp/claude-code.vsix
+              sudo -u ec2-user /usr/local/bin/code-server --install-extension /tmp/claude-code.vsix || echo "[WARN] VSIX install also failed"
+              rm -f /tmp/claude-code.vsix
+            else
+              echo "[WARN] Could not get VSIX download URL"
+            fi
+          }
+
+          # Signal completion
+          echo "VSCode Server installation completed at $(date)" | tee -a /var/log/user-data.log
+          echo "VSCode Server installation completed" > /var/log/vscode-setup.log
       Tags:
         - Key: Name
-          Value: EC2VSCodeServer
+          Value: !Sub '${AWS::StackName}-VSCode-Server'
 
-###############
-# VPC Outputs #
-###############
+  # Internal Application Load Balancer (private subnets)
+  # No public IP and no public DNS record: it cannot be reached from the
+  # internet. CloudFront reaches it through the VPC origin below.
+  InternalALB:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Name: !Sub "${AWS::StackName}-Internal-ALB"
+      Type: application
+      Scheme: internal
+      IpAddressType: ipv4
+      LoadBalancerAttributes:
+        - Key: idle_timeout.timeout_seconds
+          Value: 3600
+        - Key: routing.http.drop_invalid_header_fields.enabled
+          Value: true
+      Subnets:
+        - !Ref PrivateSubnetA
+        - !Ref PrivateSubnetB
+      SecurityGroups:
+        - !Ref InternalALBSecurityGroup
+      Tags:
+        - Key: Name
+          Value: !Sub '${AWS::StackName}-Internal-ALB'
+
+  InternalALBTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    DependsOn: VSCodeServer
+    Properties:
+      Name: !Sub "${AWS::StackName}-Internal-TG"
+      VpcId: !Ref VPC
+      Protocol: HTTP
+      Port: 8888
+      TargetType: instance
+      HealthCheckEnabled: true
+      HealthCheckProtocol: HTTP
+      HealthCheckPath: "/"
+      HealthCheckPort: 8888
+      HealthCheckIntervalSeconds: 30
+      HealthCheckTimeoutSeconds: 5
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 3
+      Matcher:
+        HttpCode: 200,302
+      Targets:
+        - Id: !Ref VSCodeServer
+          Port: 8888
+      TargetGroupAttributes:
+        - Key: deregistration_delay.timeout_seconds
+          Value: 30
+        - Key: stickiness.enabled
+          Value: true
+        - Key: stickiness.type
+          Value: lb_cookie
+        - Key: stickiness.lb_cookie.duration_seconds
+          Value: 86400
+      Tags:
+        - Key: Name
+          Value: !Sub '${AWS::StackName}-Internal-TG'
+
+  InternalALBListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref InternalALB
+      Protocol: HTTP
+      Port: 80
+      DefaultActions:
+        - Type: forward
+          TargetGroupArn: !Ref InternalALBTargetGroup
+
+  # CloudFront VPC origin -> internal ALB
+  # CloudFront creates service-managed ENIs in the ALB's private subnets
+  # (security group "CloudFront-VPCOrigins-Service-SG"). Requires an internet
+  # gateway attached to the VPC (as a marker only; traffic does not use it).
+  # Creation can take up to 15 minutes.
+  CloudFrontVpcOrigin:
+    Type: AWS::CloudFront::VpcOrigin
+    DependsOn: AttachGateway
+    Properties:
+      VpcOriginEndpointConfig:
+        Name: !Sub '${AWS::StackName}-internal-alb'
+        Arn: !Ref InternalALB
+        HTTPPort: 80
+        HTTPSPort: 443
+        OriginProtocolPolicy: http-only
+        OriginSSLProtocols:
+          - TLSv1.2
+      Tags:
+        - Key: Name
+          Value: !Sub '${AWS::StackName}-VpcOrigin'
+
+  # CloudFront Distribution (the single public entry point)
+  CloudFrontDistribution:
+    Type: AWS::CloudFront::Distribution
+    DependsOn: InternalALBListener
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: !Sub "VSCode Server distribution for ${AWS::StackName}"
+        Origins:
+          - Id: InternalALBOrigin
+            DomainName: !GetAtt InternalALB.DNSName
+            VpcOriginConfig:
+              VpcOriginId: !GetAtt CloudFrontVpcOrigin.Id
+              OriginReadTimeout: 60
+              OriginKeepaliveTimeout: 5
+        DefaultCacheBehavior:
+          TargetOriginId: InternalALBOrigin
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods:
+            - GET
+            - HEAD
+            - OPTIONS
+            - PUT
+            - POST
+            - PATCH
+            - DELETE
+          CachedMethods:
+            - GET
+            - HEAD
+          Compress: true
+          ForwardedValues:
+            QueryString: true
+            Cookies:
+              Forward: all
+            Headers:
+              - '*'
+          MinTTL: 0
+          DefaultTTL: 0
+          MaxTTL: 0
+        PriceClass: PriceClass_All
+        ViewerCertificate:
+          CloudFrontDefaultCertificate: true
+        Restrictions:
+          GeoRestriction:
+            RestrictionType: none
+      Tags:
+        - Key: Name
+          Value: !Sub '${AWS::StackName}-CloudFront'
+
 Outputs:
-  VPC:
-    Description: VPC
+  VPCId:
+    Description: VPC ID
     Value: !Ref VPC
     Export:
-      Name: !Sub "${AWS::StackName}"
+      Name: !Sub "${AWS::StackName}-VPC-ID"
+
+  CloudFrontURL:
+    Description: CloudFront Distribution URL (Use this to access VSCode)
+    Value: !Sub "https://${CloudFrontDistribution.DomainName}"
+    Export:
+      Name: !Sub "${AWS::StackName}-CloudFront-URL"
+
+  InternalALBEndpoint:
+    Description: Internal ALB DNS name (resolves to private IPs only - not reachable from the internet)
+    Value: !GetAtt InternalALB.DNSName
+    Export:
+      Name: !Sub "${AWS::StackName}-Internal-ALB-DNS"
+
+  VpcOriginId:
+    Description: CloudFront VPC origin ID
+    Value: !GetAtt CloudFrontVpcOrigin.Id
+
+  VSCodeServerInstanceId:
+    Description: VSCode Server EC2 Instance ID
+    Value: !Ref VSCodeServer
+    Export:
+      Name: !Sub "${AWS::StackName}-Instance-ID"
+
+  VSCodeServerPrivateIP:
+    Description: VSCode Server Private IP
+    Value: !GetAtt VSCodeServer.PrivateIp
+    Export:
+      Name: !Sub "${AWS::StackName}-Private-IP"
+
+  PasswordCommand:
+    Description: Command that prints the code-server password (requires secretsmanager:GetSecretValue)
+    Value: !Sub "aws secretsmanager get-secret-value --secret-id ${VSCodePasswordSecret} --query SecretString --output text --region ${AWS::Region}"
 
   AttachSubnetA:
-    Description: AttachSubnetA
+    Description: Transit Gateway attach subnet A
     Value: !Ref AttachSubnetA
     Export:
       Name: !Sub "${AWS::StackName}-AttachSubnetA"
 
   AttachSubnetB:
-    Description: AttachSubnetB
+    Description: Transit Gateway attach subnet B
     Value: !Ref AttachSubnetB
     Export:
       Name: !Sub "${AWS::StackName}-AttachSubnetB"
 
   PublicSubnetA:
-    Description: PublicSubnetA
+    Description: Public subnet A
     Value: !Ref PublicSubnetA
     Export:
       Name: !Sub "${AWS::StackName}-PublicSubnetA"
 
   PublicSubnetB:
-    Description: PublicSubnetB
+    Description: Public subnet B
     Value: !Ref PublicSubnetB
     Export:
       Name: !Sub "${AWS::StackName}-PublicSubnetB"
 
-  PrivateSubnetABlock:
-    Description: PrivateSubnetA
+  PrivateSubnetA:
+    Description: Private subnet A
     Value: !Ref PrivateSubnetA
     Export:
       Name: !Sub "${AWS::StackName}-PrivateSubnetA"
 
-  PrivateSubnetBBlock:
-    Description: PrivateSubnetB
+  PrivateSubnetB:
+    Description: Private subnet B
     Value: !Ref PrivateSubnetB
     Export:
       Name: !Sub "${AWS::StackName}-PrivateSubnetB"
 
-  InternetALBDNSName:
-    Description: DNS name of Internet-facing ALB
-    Value: !GetAtt InternetALB1.DNSName
-    Export:
-      Name: !Sub "${AWS::StackName}-InternetALB1-DNS"
+  AccessInstructions:
+    Description: How to access VSCode Server
+    Value: !Sub |
+      1. Primary Access (ONLY): https://${CloudFrontDistribution.DomainName}
+      2. Direct ALB Access: NOT POSSIBLE (internal ALB in private subnets, no public IP)
+      3. Direct EC2 (SSM): aws ssm start-session --target ${VSCodeServer}
+      4. Password: run the command in the PasswordCommand output (stored in Secrets Manager)
 
-  PrivateALBDNSName:
-    Description: DNS name of Internal ALB
-    Value: !GetAtt PrivateALB1.DNSName
-    Export:
-      Name: !Sub "${AWS::StackName}-PrivateALB1-DNS"
+      Security: the ALB accepts HTTP:80 only from the CloudFront origin-facing prefix list,
+      and CloudFront reaches it only through the VPC origin.
+
+  Architecture:
+    Description: Network Architecture
+    Value: "CloudFront (HTTPS) -> VPC Origin -> Internal ALB in private subnets (HTTP:80, CloudFront prefix list only) -> VSCode SVR on EC2 (HTTP:8888)"
