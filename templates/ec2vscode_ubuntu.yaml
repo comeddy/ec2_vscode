@@ -216,8 +216,8 @@ Resources:
           /tmp/aws/install --update
           rm -rf /tmp/aws /tmp/awscliv2.zip
 
-          # Node.js 20
-          curl -fsSL https://deb.nodesource.com/setup_20.x | bash - || echo "[WARN] NodeSource setup failed"
+          # Node.js 22
+          curl -fsSL https://deb.nodesource.com/setup_22.x | bash - || echo "[WARN] NodeSource setup failed"
           apt-get install -y nodejs || echo "[WARN] nodejs install failed"
           # code-server
           if [ "$(uname -m)" = "aarch64" ]; then CS_ARCH=arm64; else CS_ARCH=amd64; fi

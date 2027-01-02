@@ -207,8 +207,8 @@ Resources:
           dnf install -y --allowerasing git jq tar gzip unzip wget
           command -v aws >/dev/null 2>&1 || dnf install -y awscli-2
 
-          # Node.js 20
-          curl -fsSL https://rpm.nodesource.com/setup_20.x | bash - || echo "[WARN] NodeSource setup failed"
+          # Node.js 22
+          curl -fsSL https://rpm.nodesource.com/setup_22.x | bash - || echo "[WARN] NodeSource setup failed"
           dnf install -y nodejs || echo "[WARN] nodejs install failed"
           # code-server
           if [ "$(uname -m)" = "aarch64" ]; then CS_ARCH=arm64; else CS_ARCH=amd64; fi

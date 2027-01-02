@@ -50,7 +50,7 @@ ALB 인바운드를 더 좁히려면, 배포 후 소스를 CloudFront가 만든 
 | 항목 | 버전 |
 |------|------|
 | AWS CLI | v2 (latest) |
-| Node.js | 20 (nodesource + fnm fallback) |
+| Node.js | 22 (nodesource + fnm fallback) |
 | Python3 + pip | boto3, click, bedrock-agentcore |
 | code-server | v4.126.0 |
 | Claude Code CLI | latest (@anthropic-ai/claude-code) |
