@@ -15,7 +15,7 @@
 ### 1. 준비물
 
 - AWS CLI와 배포 권한이 있는 자격 증명 ([필요한 권한](doc/deployment.md#준비물))
-- Node.js 20 이상, npm, git, Python 3
+- Node.js 22 이상, npm, git, Python 3
 
 ### 2. 배포
 

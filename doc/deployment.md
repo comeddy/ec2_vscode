@@ -12,7 +12,7 @@
 ## 준비물
 
 - AWS CLI 설치 및 적절한 권한 (CloudFormation, EC2, ELB, CloudFront, IAM, SSM, S3, Secrets Manager)
-- Node.js 20+ / npm
+- Node.js 22+ / npm
 - git, Python3
 - (CDK 배포 시) CDK CLI가 없으면 스크립트에서 `sudo npm install -g aws-cdk` 실행
 
